@@ -204,11 +204,11 @@ It compares `git patch-id --verbatim` of `git diff <merge-base>..<head>` for eac
    - Then delete the remote branch with `git push origin --delete <headRefName>`. If it is already gone (the repo deletes head branches on merge), that counts as done. The forge retargets any PR stacked on it.
    - Run Phase 7b, using the PR `body` read in step 1.
 9. **Promote.** Take the merge commit (`mergeCommit.oid`) up each level after `ready` until `<level>`, in order, skipping a level whose proof holds:
-   - **The merge level:** wait for each of its workflows' runs for the merge commit: `gh run list --workflow <file> --commit <merge> --json databaseId,status,conclusion`, then `gh run watch <id> --exit-status`, through **Waiting on CI**. `merged` has nothing to wait for.
+   - **The merge level:** wait for each of its workflows' runs for the merge commit: `gh run list --workflow <file> --commit <merge> --json databaseId,status,conclusion`, then wait for each as [a run that isn't a PR's](#run-wait). `merged` has nothing to wait for.
    - **A level that follows:** its run starts by itself; find it with `gh run list --workflow <file> --event workflow_run --json databaseId,headSha,status,conclusion` and wait the same way.
    - **A dispatched level:** `gh workflow run <file> --ref <release target> -f <input>=<merge>`, find the run that dispatch started (`gh run list --workflow <file> --event workflow_dispatch --limit 5 --json databaseId,createdAt`), and wait for it.
 
-   A failed run is `blocked: <level> failed: <run url>`; never re-run a deploy on your own. After each level, refresh the [Next moves](#next-moves). When `<level>` is reached (for `merged`, as soon as step 8 shows `MERGED`), go to step 10: a successful delivery ends with the block too.
+   A failed run is `blocked: <level> failed: <run url>`; never re-run a deploy on your own. One still unfinished when the wait ends is `blocked: <level> still running: <run url>`: a later run of this procedure waits for that same run, and never dispatches the level again while it is unfinished. After each level, refresh the [Next moves](#next-moves). When `<level>` is reached (for `merged`, as soon as step 8 shows `MERGED`), go to step 10: a successful delivery ends with the block too.
 10. **Report** one of:
     - `delivered to <level>`
     - `changed since approval`
@@ -434,7 +434,7 @@ Read that list both ways: a `skipped` alert job is not a failure, and a *require
 
 If a check genuinely fails, **fix it and keep going** — don't stop and hand back to the user. Workflow:
 
-1. Pull the failing job's logs: `gh run view <run-id> --log-failed` (use `gh pr checks <N> --json` to find the run id).
+1. Pull the failing job's log only, once, to a file you reuse: `gh api repos/$SLUG/actions/jobs/<job-id>/logs > <file>`. The job id ends the check's link (`gh pr checks <N> --json name,bucket,link`, `…/job/<job-id>`). This is one request and works while the rest of the run is still going. Don't download a whole run's logs.
 2. Diagnose the root cause. Common buckets:
    - **Lint / typecheck / format** — a Phase 2 check that should have been caught locally. Run it locally now, fix, push. Then ask why Phase 2 missed it (skipped a package? formatted but didn't lint?) so it doesn't recur this run.
    - **Unit / integration tests** — reproduce locally with the exact same command CI ran, fix the underlying code or test, push.
@@ -541,15 +541,46 @@ The handed-up findings are the part a reader most needs and most easily loses. L
 
 ## Waiting on CI
 
-Every CI wait in this skill goes through here: Phase 6, Phase 7's green check, and Deliver to a level's steps 6 and 9 (a deploy run is waited on the same way). A wait costs nothing while it blocks. Each *wake* does cost, because a wake re-reads the whole conversation. A delivery session often carries a few hundred thousand tokens, so a wait that wakes the agent every minute can cost more than the CI run it watches. One wake when CI settles is the goal.
+Every CI wait in this skill goes through here: Phase 6, Phase 7's green check, and Deliver to a level's steps 6 and 9. A wait costs nothing while it blocks. Each *wake* does cost, because a wake re-reads the whole conversation. A delivery session often carries a few hundred thousand tokens, so a wait that wakes the agent every minute can cost more than the CI run it watches. One wake when CI settles is the goal.
+
+Requests cost too: every agent on the machine shares one `gh` login's 5,000 REST requests an hour. **Never use `gh run watch`.** Each refresh makes at least three REST requests plus one per job still running, so one watch on a large matrix can spend hundreds. `gh pr checks` reads through GraphQL, which has its own quota. On a rate-limit error, stop and report it. Don't retry, and don't read it as a CI result.
+
+Pick the first that fits:
+
+| Waiting for | Who | How |
+|---|---|---|
+| A merge, deploy or other run that isn't a PR's | anyone | [one request a minute](#run-wait) |
+| A PR's checks | a persistent top-level Paseo agent with `subscribe_change_request`, and no job was re-run on this head | [subscribe](#subscribe-wait) |
+| A PR's checks | everyone else: subagents, unattended runs (scheduled, `overnight`, anything closed when its turn ends), other hosts, and any wait after a re-run | [watch](#watch-wait) |
+
+<a id="subscribe-wait"></a>**Subscribe.** The daemon reads the PR once for every watcher and wakes you. Never subscribe from a subagent, which is gone before the message arrives.
+
+1. Run the first-check command from the watch brief below. `0` is `no-checks`. Otherwise call `subscribe_change_request` with the PR's URL. If it returns `<sha>` with `stale: false` and `checksState` `passed` or `failed`, go to step 3 now, since no message may follow. If it returns `subscribed: false`, or the call fails, use the watch.
+2. Set one fallback wake about 45 minutes out: `create_heartbeat` with `maxRuns: 1`. A cancelled check or a stuck run sends no message, so without it the wait may never end. If you can't set it, unsubscribe and use the watch. Then end the turn, saying it waits on CI. In **Deliver to a level**, that is an exit like any other: clean up `$WT`, end with the Next moves block (`Now: waiting on CI on #<N>`, no moves), and on the wake run the procedure again from step 1. The owner's click still stands.
+3. On the first wake, whatever it says (comments and reviews wake you too), call `unsubscribe_change_request` and delete the heartbeat. **The message is a prompt to look, not the result.** Read `headRefOid`, then `gh pr checks <N>`, and confirm against that head's check-runs as Phase 6 does. If the head isn't `<sha>`, that is `head-moved`. If anything is still pending, finish with the watch, and don't subscribe again for this head: a pass reported before every workflow registered may never be reported again. A later message for a head you have already settled is a duplicate: note it in one line, without re-reading the PR.
+
+Other PR notifications, such as an ask with `subscribe: true`, are not a wait. Don't end your turn for one.
+
+<a id="watch-wait"></a>**Watch.** Block in the foreground:
 
 1. **Hand the wait to a subagent when the host has them.** Start one in the foreground on the host's cheapest model (in Claude Code: `model: "haiku"`), with this brief and nothing else:
 
-   > Wait for CI on PR `<N>` in `<SLUG>`, head `<sha>`. Set every shell call's tool timeout to 600000 ms. First wait for a check to exist, since `gh pr checks --watch` exits at once while none is registered, which is normal for up to a minute after a push. Run this as one command: `for i in $(seq 20); do n=$(( $(gh api repos/<SLUG>/commits/<sha>/check-runs --jq .total_count) + $(gh api repos/<SLUG>/commits/<sha>/status --jq .total_count) )); [ "$n" -gt 0 ] && break; sleep 30; done; echo "$n"`. If it prints `0`, stop. Otherwise run `timeout 540 gh pr checks <N> --repo <SLUG> --watch --interval 30` and repeat it while checks are pending, for at most 45 minutes; if `timeout` is not installed, run the same command without it. Before each repeat, read `gh pr view <N> --repo <SLUG> --json headRefOid`. Never use a background job or anything that wakes you later. Reply with one line only: `green <sha>`; `failed <sha>:` followed by `<check> <run-id>` for each failing check; `no-checks <sha>`; `head-moved <new-sha>`; or `timeout <sha>`.
+   > Wait for CI on PR `<N>` in `<SLUG>`, head `<sha>`. Set every shell call's tool timeout to 600000 ms. First wait for a check to exist, since `gh pr checks --watch` exits at once while none is registered, which is normal for up to a minute after a push. Run this as one command: `for i in $(seq 20); do n=$(( $(gh api repos/<SLUG>/commits/<sha>/check-runs --jq .total_count) + $(gh api repos/<SLUG>/commits/<sha>/status --jq .total_count) )); [ "$n" -gt 0 ] && break; sleep 30; done; echo "$n"`. If it prints `0`, stop. Otherwise run `timeout 540 gh pr checks <N> --repo <SLUG> --watch --interval 60` and repeat it while checks are pending, for at most 45 minutes; if `timeout` is not installed, run the same command without it. Before each repeat, read `gh pr view <N> --repo <SLUG> --json headRefOid`. Never use a background job or anything that wakes you later. Reply with one line only: `green <sha>`; `failed <sha>:` followed by `<check> <job-id>` for each failing check (the job id ends its link); `no-checks <sha>`; `head-moved <new-sha>`; `rate-limited <sha>`, at once and without retrying, on a rate-limit error; or `timeout <sha>`.
 
    The reply is the only thing that enters your context. Treat a `failed` as Phase 6 treats a `[FAIL]`: confirm it against the head's check-runs before acting on it.
 2. **Without subagents, wait in the foreground yourself.** Run the same commands as the brief, each as one blocking call with the tool timeout raised to 600 s (Claude Code's Bash tool defaults to 120 s and kills anything longer). The `sleep` inside the first-check loop is fine there: the whole loop is one call and one wake. Never move the wait into a background job, and never use a timer or a separate call per poll that wakes you. Each such wake is a full turn.
-3. **A host's PR notifications are not the wait.** Some hosts tell the agent when a PR's checks change (Paseo's asks tool, for one, with `subscribe: true`). Don't end your turn to wait for that message. It polls on its own schedule, does not say which commit passed, and stays silent when a fast run after a push ends in the same state as the run before. If a message like that arrives for a head you have already settled, it is a duplicate: note it in one line, without re-reading the PR.
+
+<a id="run-wait"></a>**A run that isn't a PR's.** One REST request a minute, in one blocking call (tool timeout 600 s), by a subagent or in the foreground as for the watch:
+
+```bash
+for i in $(seq 9); do
+  r=$(gh api "repos/<SLUG>/actions/runs/<run-id>" --jq '.status + " " + (.conclusion // "")' 2>&1)
+  case "$r" in completed*|*"rate limit"*) break ;; esac
+  sleep 60
+done; echo "$r"
+```
+
+Repeat it while the run is unfinished, for at most 45 minutes. `completed success` is the only pass.
 
 ## Hard rules
 
