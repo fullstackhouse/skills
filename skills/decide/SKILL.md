@@ -83,7 +83,7 @@ the brief leads with the moves and "leave it" is always found in the same place.
 ### Facts are yours, decisions are theirs
 
 Before asking, compute the one cheap number the decision turns on — a count, a cost, a
-ratio, a "does it even work here" probe. Dispatch subagents or run the check; never ask the
+ratio, a "does it even work here" probe. Dispatch subagents (in Claude Code: `model: "sonnet"`) or run the check; never ask the
 user for something you can look up. A decision presented without its load-bearing fact is a
 guess with a question mark.
 

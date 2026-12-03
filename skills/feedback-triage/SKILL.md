@@ -94,7 +94,7 @@ also work for Y?") is one.
 ### 3. Gather evidence per remark
 
 For every remark, check each source below. Fan out fresh-context subagents per remark when
-the batch is large; each returns facts with locations, not prose.
+the batch is large, on the host's mid-tier model (in Claude Code: `model: "sonnet"`); each returns facts with locations, not prose.
 
 - **Tracker — two searches, not one.** A structured query (project, labels, status) **and**
   a semantic search on the remark's own wording. The client's words rarely match the

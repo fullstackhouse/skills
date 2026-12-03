@@ -41,7 +41,7 @@ From the queue itself, derive **per-PR context** to inject into each agent's pro
 
 ## 4. Fan out — one read-only reviewer subagent per PR
 
-Launch all agents concurrently (background). Every prompt must carry:
+Launch all agents concurrently (background), on the host's strongest model (in Claude Code: `model: "opus"`). Every prompt must carry:
 
 **Isolation rules (verbatim, non-negotiable).** The agents share one clone. Never `git checkout`, `fetch`, `pull`, or write to the working tree (except the one output file). Read PR content via `gh pr view/diff/checks` and `gh api`; read a file at the PR head via `gh api "repos/<slug>/contents/<path>?ref=<headSha>" --jq .content | base64 -d`; read base-branch files locally. Never post anything.
 
