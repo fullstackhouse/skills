@@ -58,6 +58,10 @@ enforces it: **when you edit one copy, sync the others.**
   `## Skill profile` section. Don't hardcode a client's paths, commands, or policy.
 - Bundled `scripts/` are POSIX `sh`/`bash`, idempotent, safe to re-run.
 - Bundled `templates/` use `{{PLACEHOLDER}}` tokens the skill substitutes.
+- **Name the model on every subagent spawn** (host-neutral, e.g. "the host's strongest model (in
+  Claude Code: `model: "opus"`)"): reviewers strongest, lookups and research mid-tier
+  (`sonnet`), polling cheapest (`haiku`). Fresh-eyes second opinions (challenger, zoom-out)
+  may inherit. A spawn that inherits runs at the caller's price, whatever it does.
 - A skill's `description:` frontmatter is its only trigger — it must say *when* to use
   the skill, not just what it does.
 

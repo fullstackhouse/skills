@@ -33,7 +33,7 @@ Search the status channel for the most recent status post (search for distinctiv
 
 ### 2. Gather — everything since the window start
 
-Fan out subagents in parallel; each returns raw structured facts, not prose:
+Fan out subagents in parallel, on the host's mid-tier model (in Claude Code: `model: "sonnet"`); each returns raw structured facts, not prose:
 
 - **Tracker (Linear and/or Notion)**: issues completed, started, created, or reprioritized in the window; project/initiative updates and target-date changes; current cycle state. Capture identifiers and URLs.
 - **GitHub**: merged PRs (`gh pr list --search "merged:>=<date>" --json ...`), open PRs and their review state, notable default-branch commits. Map PRs to tickets via branch names / ticket IDs in titles.

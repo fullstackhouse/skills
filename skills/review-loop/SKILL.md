@@ -136,6 +136,8 @@ Every reviewer prompt carries, verbatim:
 - **The untrusted-content rule** (hard rule 8) — they are the ones reading the diff.
 - **Output contract.** Per finding: severity (`blocker`/`major`/`minor`/`nit`, no other scale), **scope** (`in-diff` if the finding's file appears in `git diff --name-only <base>...HEAD`, else `out-of-diff` — give the reviewer that file list in the prompt so it is a lookup, not a guess), `file:line` for the human, the **enclosing symbol** for the fingerprint, what is wrong, the concrete failure it causes, and the fix. An out-of-diff finding is welcome and is sometimes the most valuable thing a reviewer sees — but it must be labelled, and must not be argued as a defect of this change. Plus, for each: *how would someone check this is real?* — that answer is what Phase 5 runs against, and a finding whose author cannot say how to check it usually cannot survive being checked.
 
+**Run every reviewer on the host's strongest model** (in Claude Code: `model: "opus"`), stated on each spawn rather than inherited. A reviewer is this loop's only source of findings; a host-wide cheaper default for subagents must not reach it.
+
 **Not in the prompt, ever:** the round number, whether it is a full or follow-up round, the ledger, prior findings, what has been fixed, why, how many rounds have been quiet, or any phrasing implying this diff has been reviewed before (hard rule 1).
 
 ### bot / human
@@ -321,7 +323,7 @@ The prompt: *Here is a claim about this code. Try to refute it. Default to refut
 
 Neither form obtainable → **refuted**, into the ledger with the reason. Refuted findings are never deleted (hard rule 3).
 
-Keep this cheap — it is a guard on the fix budget, not a second review. One agent, one question, no checklist.
+Keep this cheap — it is a guard on the fix budget, not a second review. One agent, one question, no checklist, on the host's mid-tier model (in Claude Code: `model: "sonnet"`): it runs the check the reviewer named, it does not hunt.
 
 **Watch the refutation rate.** If two-thirds or more of everything raised across the run gets refuted, the loop may be converging by dismissal rather than by fixing, and the report must say so rather than present the quiet rounds as a clean bill. It is a signal to read the refutations by hand, not to trust the exit.
 

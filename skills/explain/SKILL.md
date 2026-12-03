@@ -42,7 +42,7 @@ Don't stop to ask.
 
 - **Context, not the surface.** For a change: the ticket, the code around each hunk and its
   callers, the tests. For anything: the project's own docs for the domain (`AGENTS.md`, module
-  READMEs). Broad surface → one subagent per area; keep the conclusions, not file dumps.
+  READMEs). Broad surface → one subagent per area, mid-tier model (in Claude Code: `model: "sonnet"`); keep the conclusions, not file dumps.
 - **Who uses it.** For a decision or a change, find out who depends on the feature at stake,
   today and soon: callers, config, enabled flags, data, the roadmap. A decision about a feature
   nobody uses is a different decision. If you can't find out, the Short says so under

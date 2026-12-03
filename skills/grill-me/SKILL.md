@@ -29,7 +29,7 @@ Each answer reshapes the tree: recompute the frontier and ask the next round. A 
 
 ## Facts vs decisions
 
-- **Facts are your job.** When a question needs a fact from the environment (code, repo, tracker, tools), dispatch a subagent to find it — never ask the user for something you can look up. Don't block on it: only the questions downstream of a running lookup wait; ask the rest of the frontier now.
+- **Facts are your job.** When a question needs a fact from the environment (code, repo, tracker, tools), dispatch a subagent to find it (in Claude Code: `model: "sonnet"`) — never ask the user for something you can look up. Don't block on it: only the questions downstream of a running lookup wait; ask the rest of the frontier now.
 - **Decisions are the user's.** Put each one to them and wait.
 
 ## Done

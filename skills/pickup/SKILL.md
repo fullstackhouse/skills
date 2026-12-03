@@ -41,7 +41,7 @@ Read-only on the repo. Answer three questions with evidence, not inference:
 2. **Is the named cause the cause?** Trace the code path. A ticket that says *from reading the code, not measured* is telling you where to spend the budget: run that path, query the running system, write the failing test, read the metrics. Measure the claims the verdict rests on; skip the rest.
 3. **What happens if nothing is done?** Price do-nothing honestly — the real consequence with a number or a scenario, not a strawman. A cheaper path (a config change, an existing feature, deleting the thing instead of fixing it) beats the ticket's proposed change when it does the same job.
 
-Use the throwaway instance when the claim is about runtime behaviour. Fan out fresh-context subagents for independent measurements; keep the conclusion yourself.
+Use the throwaway instance when the claim is about runtime behaviour. Fan out fresh-context subagents for independent measurements (in Claude Code: `model: "sonnet"`); keep the conclusion yourself.
 
 Then a **challenger gate**, as `brainstorm` does it: a subagent that never saw your reasoning gets the three sentences from Phase 1, your evidence, and your tentative verdict, and is told to attack — is the problem real, is the cause the cause, was do-nothing seriously weighed, what is the riskiest thing still untested. Its CRITICAL findings become Phase 4 questions; WARNINGs may be resolved inline when the evidence already exists.
 

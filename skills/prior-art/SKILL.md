@@ -37,7 +37,7 @@ That axis, not a constraint list, is what sorts the evidence. Every included sys
 
 Four classes, because each finds what the others structurally cannot: **primary docs** (including the "when not to use this" page, where the honest trade-off hides), **source and config** (what the code actually does — beats every blog post), **field reports** (postmortems, issue trackers, RFC threads — the highest-value genre, because they describe the pattern *failing*), and **the dissent** (who argues against it, and why).
 
-Delegating these to parallel subagents is fine, but the fan-out is this skill's most reliable way to fail. Bind it:
+Delegating these to parallel subagents is fine — on the host's mid-tier model (in Claude Code: `model: "sonnet"`); step 5's checking stays with you — but the fan-out is this skill's most reliable way to fail. Bind it:
 
 - **Search budget is finite and shared.** Give each sweep a hard query cap and **reserve at least a third of the total for step 5**. An unbudgeted fan-out spends everything on breadth and leaves nothing for checking.
 - **Run the dissent sweep first.** It's the one a hard rule protects and the first casualty of an exhausted budget.
