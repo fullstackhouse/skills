@@ -323,7 +323,7 @@ The prompt: *Here is a claim about this code. Try to refute it. Default to refut
 
 Neither form obtainable → **refuted**, into the ledger with the reason. Refuted findings are never deleted (hard rule 3).
 
-Keep this cheap — it is a guard on the fix budget, not a second review. One agent, one question, no checklist, on the host's mid-tier model (in Claude Code: `model: "sonnet"`): it runs the check the reviewer named, it does not hunt.
+Keep this cheap — it is a guard on the fix budget, not a second review. One agent, one question, no checklist, on the reviewer's model (in Claude Code: `model: "opus"`), since a weaker verifier would refute real defects: it runs the check the reviewer named, it does not hunt.
 
 **Watch the refutation rate.** If two-thirds or more of everything raised across the run gets refuted, the loop may be converging by dismissal rather than by fixing, and the report must say so rather than present the quiet rounds as a clean bill. It is a signal to read the refutations by hand, not to trust the exit.
 
