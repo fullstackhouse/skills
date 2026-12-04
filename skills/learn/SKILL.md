@@ -1,9 +1,9 @@
 ---
-name: should-have-known
-description: Handle a correction about something you (or an earlier agent) should already have known — verify the user's claim against evidence, fix the reply or step it spoiled, then find why the fact didn't reach you and put it, or the route to it, where the next agent in that situation will read it (code, the skill that caused it, the repo's agent docs, the user's global instructions; memory last, because it stays on one machine). Use when invoked as "/should-have-known", or when the user says "don't you remember", "I told you before", "we already decided this", "again?", "you should know this", or answers a question you asked with a fact they consider settled.
+name: learn
+description: Handle a correction about something you (or an earlier agent) should already have known — verify the user's claim against evidence, fix the reply or step it spoiled, then find why the fact didn't reach you and put it, or the route to it, where the next agent in that situation will read it (code, the skill that caused it, the repo's agent docs, the user's global instructions; memory last, because it stays on one machine). Use when invoked as "/learn", or when the user says "don't you remember", "I told you before", "we already decided this", "again?", "you should know this", or answers a question you asked with a fact they consider settled.
 ---
 
-# should-have-known
+# learn
 
 The user just told you something you were expected to know. Two failures own this moment:
 
