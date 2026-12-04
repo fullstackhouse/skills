@@ -30,6 +30,8 @@ CI as the backstop, not the reminder.
 
 New skill? Also add a row to the README's skill table.
 
+After a new skill merges, offer to announce it in Slack #devs: one ask holding a Polish draft that says what the skill does, when to reach for it, and one example, plus how to get it (`claude plugin update fsh@fullstackhouse-skills`). Post only when the owner clicks.
+
 ## Client confidentiality
 
 Anything a skill publishes outside FSH — a PR to a repo we don't own, a public diff or
