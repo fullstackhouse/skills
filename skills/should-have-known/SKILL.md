@@ -59,10 +59,13 @@ them:
 1. **Make the question unnecessary.** Change a default, add a check, or have a command report
    the fact (e.g. a status command that prints the installed version).
 2. **The procedure that caused it.** The skill or template.
-3. **The repo's agent docs**, `AGENTS.md` or a doc it routes to: facts about that project.
-4. **The user's global instructions**: facts about the user, their machines and preferences
-   that span repos. If the file says it is generated (a header like "written by …"), edit its
-   source and ship that.
+3. **The repo's agent docs**, `AGENTS.md` or a doc it routes to: facts about that project or
+   tool, including how it behaves on the user's machines. Put it in the section agents act
+   from (how to work, ship or release), not only in a feature description.
+4. **The user's global instructions**: only rules that hold in nearly every repo (how the user
+   likes to work, auth, merging). A fact about one tool doesn't belong there, even when it is
+   about the user's machine; it clutters every session for the sake of one repo. If the file
+   says it is generated (a header like "written by …"), edit its source and ship that.
 5. **Memory**: only for facts that live nowhere else and matter only on this machine. Memory is
    per machine and often per project, so an agent on another machine or in another repo never
    sees it. Never make it the only home for a fact another machine needs.
@@ -99,11 +102,11 @@ Two or three lines:
 An agent on a remote box asks the user to update an app on their laptop before removing a
 plugin. The user replies: "the laptop auto-updates it, don't you remember?"
 
-1. **Verify:** the app's docs describe an updater that installs by itself. The laptop's memory
-   has a note saying the same. The remote box has neither in its loaded instructions.
+1. **Verify:** the laptop's update log shows it installed the latest release with no one
+   clicking. The app's repo docs describe the updater, but only as a feature.
 2. **Fix now:** drop the update step and ask only for the plugin removal.
-3. **Why:** written, but not loaded. The fact lived only in the laptop's memory, and the
-   remote agent never reads that.
-4. **Home:** the user's global instructions, because the fact is about the user's machine and
-   every repo on both machines needs it.
-5. **Ship:** a PR to the instruction-source repo, which renders the line on both machines.
+3. **Why:** loaded, but lost. The agent was told to read that doc, but the section it acts from
+   (how releases ship) never said "desktops update themselves; don't write a manual step".
+4. **Home:** the app repo's shipping section. Not the global instructions: the fact is about
+   one tool, so only sessions in that repo need it.
+5. **Ship:** a PR to the app repo adding that line.
