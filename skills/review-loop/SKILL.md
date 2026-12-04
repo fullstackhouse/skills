@@ -119,12 +119,12 @@ Measured over ~34 loops: round 1's three lanes are where the value is — about 
 2. **The built-in `code-review` skill**, at `high` effort — available in any repo.
 3. Neither resolvable → say so, and review against the repo's own documented conventions (`AGENTS.md` / `CLAUDE.md` / `CONTRIBUTING.md`) plus the severity scale below. Report which rubric was used; a reader cannot judge the exit without it.
 
-**The repo's checklist rides on whichever rubric won.** When `.ai/agentic.config.json` names a `reviewChecklist` file and the rubric is not `om-code-review` (which folds it in already), the checklist goes into every reviewer prompt on top of the rubric — the built-in `code-review` never reads that config, and a reviewer sees only the prompt you build. A named file that does not exist is not a reason to stop: say so in the report and review without it.
+**The repo's checklist rides on whichever rubric won.** When the rubric is not `om-code-review` (which folds these in already), the repo's own review files go into every reviewer prompt on top of the rubric: the `reviewChecklist` file named in `.ai/agentic.config.json`, and `CODE_REVIEW.md` and `BACKWARD_COMPATIBILITY.md` at the repo root when they exist. The built-in `code-review` reads none of them, and a reviewer sees only the prompt you build. A `reviewChecklist` that is named but missing is not a reason to stop: say so in the report and review without it. The two root files are optional; absent means nothing to carry.
 
 Every reviewer prompt carries, verbatim:
 
 - **Scope** — the repo path, the base ref, the exact diff command, and permission to read surrounding code freely for context. In a follow-up round, the diff command is the fix range and the branch diff is named as the change it lands on — stated as a fact about the code, never as "fixes" or anything implying a prior review.
-- **The task** — run that rubric against this diff: its whole checklist, its severity scale, its breaking-change and test-coverage steps. With a `reviewChecklist` to carry (above): *also read `<path>` and run every section of it against the diff*; a finding from it is graded on the rubric's scale like any other.
+- **The task** — run that rubric against this diff: its whole checklist, its severity scale, its breaking-change and test-coverage steps. With review files to carry (above): *also read `<path>` (one per file) and run every section of it against the diff*; a finding from it is graded on the rubric's scale like any other.
 - **One exception, stated explicitly** — *do not run the validation gate; it is being run outside this review*. K reviewers each running eight build commands is the single biggest cost in a naive loop, and it produces K identical results. Gate ownership is Phase 7's.
 - **An emphasis lane**, drawn from the rubric's own sections, not from one you made up:
   - A: correctness, data integrity, security, data scoping, migrations
@@ -150,9 +150,10 @@ The loop around them is this file's, unchanged: their findings go into the same 
 
 ## Project specifics — read these first
 
-This skill is repo-agnostic; four things come from the repository it runs in. Resolve them before Phase 1 and name them in the report — a reader cannot judge the exit without knowing what it converged against.
+This skill is repo-agnostic; the inputs below come from the repository it runs in. Resolve them before Phase 1 and name them in the report — a reader cannot judge the exit without knowing what it converged against.
 
 - **Rubric** — `om-code-review`, else the built-in `code-review` skill, else the repo's own conventions. Resolution order under **Sources → local**.
+- **Checklist** — the repo's own review files the reviewers were told to read: the `reviewChecklist` path from `.ai/agentic.config.json` (or "named but missing"), plus `CODE_REVIEW.md` / `BACKWARD_COMPATIBILITY.md` when present at the repo root; "folded into `om-code-review`" when that rubric won; "none" when there are none. Resolution under **Sources → local**.
 - **Base branch** — `--base` from the caller, else the PR's `baseRefName`, else `baseBranch` in `.ai/agentic.config.json`, else the `## Skill profile` key, else the repo default.
 - **Check commands** — the repo's `validation.commands`, or the `## Skill profile` per-package commands, or, with neither, the `run:` steps of the CI check jobs in `.github/workflows/*` (lint, format, typecheck and test), with `${{ matrix.* }}` / `${{ env.* }}` values substituted. Phase 7's gate runs a subset of these and never a command you composed yourself.
 - **Run directory** — `paths.runs`, else `.context/`, else `/tmp/`. It must be gitignored; see Phase 1.
@@ -205,7 +206,7 @@ Report the scope in one line before spending anything:
 
 ```
 Loop target: <branch> @ <sha> "<subject>" vs origin/<base> — N files, +A/-D.
-Source: <local×K | bot | human>. Rubric: <om-code-review | code-review | conventions>.
+Source: <local×K | bot | human>. Rubric: <om-code-review | code-review | conventions>. Checklist: <paths | folded into om-code-review | none>.
 Exit: Q consecutive quiet rounds, cap M. Gate: <full|scoped|none>.
 ```
 
