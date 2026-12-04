@@ -119,10 +119,12 @@ Measured over ~34 loops: round 1's three lanes are where the value is — about 
 2. **The built-in `code-review` skill**, at `high` effort — available in any repo.
 3. Neither resolvable → say so, and review against the repo's own documented conventions (`AGENTS.md` / `CLAUDE.md` / `CONTRIBUTING.md`) plus the severity scale below. Report which rubric was used; a reader cannot judge the exit without it.
 
+**The repo's checklist rides on whichever rubric won.** When `.ai/agentic.config.json` names a `reviewChecklist` file and the rubric is not `om-code-review` (which folds it in already), the checklist goes into every reviewer prompt on top of the rubric — the built-in `code-review` never reads that config, and a reviewer sees only the prompt you build. A named file that does not exist is not a reason to stop: say so in the report and review without it.
+
 Every reviewer prompt carries, verbatim:
 
 - **Scope** — the repo path, the base ref, the exact diff command, and permission to read surrounding code freely for context. In a follow-up round, the diff command is the fix range and the branch diff is named as the change it lands on — stated as a fact about the code, never as "fixes" or anything implying a prior review.
-- **The task** — run that rubric against this diff: its whole checklist, its severity scale, its breaking-change and test-coverage steps.
+- **The task** — run that rubric against this diff: its whole checklist, its severity scale, its breaking-change and test-coverage steps. With a `reviewChecklist` to carry (above): *also read `<path>` and run every section of it against the diff*; a finding from it is graded on the rubric's scale like any other.
 - **One exception, stated explicitly** — *do not run the validation gate; it is being run outside this review*. K reviewers each running eight build commands is the single biggest cost in a naive loop, and it produces K identical results. Gate ownership is Phase 7's.
 - **An emphasis lane**, drawn from the rubric's own sections, not from one you made up:
   - A: correctness, data integrity, security, data scoping, migrations
