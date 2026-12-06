@@ -186,7 +186,7 @@ It compares `git patch-id --verbatim` of `git diff <merge-base>..<head>` for eac
      - `<psha>` is an ancestor of `<sha>`: run rebase-and-prove(`<psha>`, `<base>`).
      - Neither: report `blocked: not stacked on the parent's final head` and stop.
 5. **Ready, from proof.** Work through Phases 1–6b in the working copy, skipping each step whose [proof](#proof) still holds and noting the proof it reused. A step without proof runs as its phase says, fixes included. After any new commit, repeat step 2 against the approved head. Then evaluate Phase 7's `ready` conditions; anything but `ready` (a review that ended `budget-exhausted`, a blocker or major still open, an unresolved bot thread) reports `blocked: <condition>` and stops.
-6. **Every check green on `<sha>`.** This is hard rule 4. Wait as **Waiting on CI** says; its `no-checks` answer means report `awaiting-CI` and stop, and `head-moved` means step 2 on the new head, then step 6 again. `gh pr checks` covers every check, required or not, and commit statuses too. Confirm the result against the head commit's check-runs as Phase 6 does. A real failure goes to Phase 6, which fixes it; then step 2, since a material fix re-asks instead of merging.
+6. **Every check green on `<sha>`.** This is hard rule 4. Wait as **Waiting on CI** says; its `no-checks` answer means report `awaiting-CI` and stop, and `head-moved` means step 2 on the new head, then step 6 again. `gh pr checks` covers every check, required or not, and commit statuses too. Confirm the result against the head commit's check-runs as Phase 6 does. A real failure goes to Phase 6, which fixes it; then step 2, since a material fix re-asks instead of merging. A failure another open PR fixes goes to [Blocked by another PR](#blocked-by-another-pr).
 7. **QA sign-off.** When the PR carries `needs-qa`, the click is the QA sign-off: with QA evidence on the head (its [proof](#proof)), add the label with `gh pr edit <N> --add-label qa-approved`. Without it, report `blocked: needs QA evidence` and stop. This skill does not run QA itself.
 8. **Merge.**
    - Re-read the PR and repeat step 1's checks, since a label or review can arrive during the CI wait. Then read `mergeStateStatus`, waiting up to 5 minutes while it is `UNKNOWN`:
@@ -213,6 +213,7 @@ It compares `git patch-id --verbatim` of `git diff <merge-base>..<head>` for eac
     - `delivered to <level>`
     - `changed since approval`
     - `blocked-on-parent-PR #<n>`
+    - `blocked-on #<b>` (see [Blocked by another PR](#blocked-by-another-pr))
     - `conflict on rebase`
     - `CI failed`
     - `awaiting-CI`
@@ -450,7 +451,7 @@ If a check genuinely fails, **fix it and keep going** — don't stop and hand ba
 Hard stop conditions (escalate to user, don't keep grinding):
 - Same failure recurs after 3 fix attempts on the same job — your hypothesis is wrong; stop and ask.
 - The fix would require changes outside this branch's scope (e.g. updating a shared package, infra credentials).
-- A test failure points at a real bug in code outside the diff (this branch surfaced it but didn't cause it).
+- A test failure points at a real bug in code outside the diff (this branch surfaced it but didn't cause it) — unless an open PR already fixes it, or the base fails the same way and a PR is open for that: then go to [Blocked by another PR](#blocked-by-another-pr) instead of stopping.
 
 Do not merge while any required check is failing or pending. `--admin` bypasses required reviews, not failing CI (see Hard rules).
 
@@ -538,6 +539,25 @@ Acceptance criteria the merge can't prove (something observable only in a deploy
 Final message to the user must include: PR URL; the base it targets whenever that isn't the default branch (name the parent PR it stacks on); status (ready-for-review / delivered to `<level>` / awaiting-CI / awaiting-review / blocked-on-parent-PR / blocked); **the levels read** and where each came from; each step skipped on proof, with the proof it reused; and, **last, the Next moves block** — always present, with `Now:` even when there are no moves; **the review loop's result** — rubric, rounds, fixed, refuted, and its `exit`, or "no local review ran (`--review-rounds 0`)" when it was skipped; what it handed up, in full, since those are decisions waiting on the user; whether Phase 6b ran and what came back; the tracker task and the state you left it in (or why you didn't move it); and any thread you left unresolved, with why.
 
 The handed-up findings are the part a reader most needs and most easily loses. List them as decisions, not as a summary of a summary.
+
+## Blocked by another PR
+
+Use this when this PR can't get green or merge until another open PR `<B>` lands: a fix for a failure the base has too (red main), a fix or change this PR builds on, or a PR whose title or an agent's note says "#N waits on #B". `<B>` is often another session's, and an earlier version of this skill left it there: the dependent watched it for hours, the watch timed out, and the owner was asked again for a click they had already given. **Don't watch `<B>` hoping it moves. Read it once and act.**
+
+Find `<B>`: the base's latest failing run and `gh pr list --state open --search "<failing test, file or error>"`. Then read it the way step 1 of [Deliver to a level](#deliver-to-a-level) reads a PR (state, draft, labels, latest reviews, human threads, `needs-qa`; agents push as the owner, so their PRs carry the owner's login), plus its checks on its head, confirmed as Phase 6 says, its latest conversation comments, and its author. A comment that holds it back ("held for a human", a review finding nobody has fixed or answered) counts as an open finding. Act on the first case that fits:
+
+1. **Ready to merge.** The clicker's login authored `<B>`, every check is green on its head, no step-1 hard stop holds, no open finding, `needs-qa` is absent or `qa-approved` is on it, and its diff does what blocks you and nothing unrelated.
+   - **This run carries the owner's click** (a `--to` move or a train move for this PR): merging `<B>` is part of that move. Approving a goal approves every step it needs. Run Deliver to a level steps 1–8 on `<B>` with `--to merged`, approved head = the head you just read, then come back here. Say what you did in the report and the ask: "Merged #B (green; it fixes the failing X) as part of your merge of #N."
+   - **No click** (a plain `ready` run): don't merge it. Report `blocked-on #<b>`, and offer **one** move that merges `<B>`, then this PR. Never two asks.
+2. **Red, and only red.** A check fails on `<B>`'s head, it has no open finding, and the clicker's login authored it. Check that nobody is fixing it: no push in the last hour, and if the host lists agents (Paseo `list_agents`), none works on its branch.
+   - An agent owns it and is reachable: send it one message saying what is red and that your PR waits on it, then wait as case 4 says.
+   - Nobody owns it: take it over. Fix the red check in its own worktree as Phase 6 would, push to its branch with a lease, then case 1. Fix only what is red. Changing what `<B>` does is case 3.
+3. **Needs a judgement.** Anything else: an open finding, a human review the clicker can't bypass, a requested change, missing QA evidence, a design question, or another person's PR. Never push to another person's branch on your own. Ask the owner once. Name `<B>` by what it does and why this PR needs it, and offer one move that settles it, e.g. "Merge #B as is, then #N", "Fix #B's finding, then merge both", or "Fix #B's failing test, then merge both". Then wait as case 4 says.
+4. **Wait without re-asking.** Wait for `<B>`'s merge as [Waiting on CI](#waiting-on-ci) does (one cheap subagent, one wake). If the wait times out, read `<B>` again and run this section from the top. Never reopen an ask the owner already answered just because time passed. Ask again only when the answer is a new decision.
+
+Once `<B>` is merged, bring this PR up to date as step 8's `BEHIND` does, then continue at step 6.
+
+Hard rules still apply to `<B>`: never merge it with CI red or pending, never resolve someone else's thread, and never merge a `<B>` that has stacked children.
 
 ## Waiting on CI
 
