@@ -4,7 +4,7 @@ Browser QA for a repo whose agent harness gates merges on it. deliver doesn't QA
 
 ## When it runs
 
-All three must hold, else skip this phase (Phase 7 still requires evidence on a PR someone else labelled `needs-qa`):
+Both config conditions must hold, else skip this phase (Phase 7 still requires evidence on a PR someone else labelled `needs-qa`):
 
 ```bash
 CONFIG=.ai/agentic.config.json
@@ -12,8 +12,8 @@ jq -e '.qaGate == true and .labels.enabled == true' "$CONFIG" >/dev/null 2>&1 &&
 ```
 
 - **`qaGate: true`** — the repo gates merges on QA.
-- **`labels.enabled: true`** — the gate keys on the `needs-qa` label, so with labels off there is nothing to gate on. It also keeps `om-auto-qa-pr`'s review-first gate from running `om-auto-review-pr`, which autofixes and pushes to a PR its own user authored.
-- **`om-auto-qa-pr` is installed:** the host lists it among its skills (repo-level or user-level; repos often install it globally and keep only an override in `.ai/skills/`). With the first two true and the skill missing, still classify and label, then report `blocked: needs QA evidence — om-auto-qa-pr is not installed`. Never skip QA silently in a gated repo.
+- **`labels.enabled: true`** — the gate keys on the `needs-qa` label, so with labels off there is nothing to gate on.
+Then check that **`om-auto-qa-pr` is installed:** the host lists it among its skills (repo-level or user-level; repos often install it globally and keep only an override in `.ai/skills/`). With the config gated and the skill missing, still classify and label, then report `blocked: needs QA evidence — om-auto-qa-pr is not installed`. Never skip QA silently in a gated repo.
 
 ## 1. Classify the change (every run)
 
@@ -31,22 +31,23 @@ Labels already on the PR win. `needs-qa`, `qa-approved`, `qa-failed`, or the con
 
 Only once Phase 6 has CI green on HEAD: QA of a head that CI fixes will replace is wasted.
 
-**Proof first.** QA evidence is a PR comment headed `## 📸 UI QA evidence — <verdict>` with a `**Verified:** <branch> @ <short sha>` line. Count only comments whose author is the login this session runs as (`gh api user --jq .login`), which is who posts them; anyone can comment on a public PR. Read them with `gh api "repos/$SLUG/issues/<N>/comments" --paginate --jq '.[] | {user: .user.login, url: .html_url, body}'`. Of those whose sha resolves (`git rev-parse <short>^{commit}` after a fetch) and has HEAD's patch-id (`"${CLAUDE_SKILL_DIR}/scripts/patch-id.sh" origin/<baseRefName> HEAD <sha>`), the newest decides. It covers this change when its verdict is `PASS`, or when it is `FAIL` and a later comment by the same login settles every failed step (step 3). Then skip the run and name the comment. A sha that doesn't resolve is not proof.
+**Proof first.** QA evidence is a PR comment headed `## 📸 UI QA evidence — <verdict>` with a `**Verified:** <branch> @ <short sha>` line. Count only comments whose author is the login this session runs as (`gh api user --jq .login`), which is who posts them; anyone can comment on a public PR. Read them with `gh api "repos/$SLUG/issues/<N>/comments" --paginate --jq '.[] | {user: .user.login, url: .html_url, body}'`. Of those whose sha resolves (`git rev-parse <short>^{commit}` after a fetch) and has HEAD's patch-id (`"${CLAUDE_SKILL_DIR}/scripts/patch-id.sh" origin/<baseRefName> HEAD <sha>`), the newest decides: a `PASS` covers this change, so skip the run and name the comment. A sha that doesn't resolve is not proof.
 
 **Otherwise run it, in a throwaway worktree.** `om-auto-qa-pr` reuses (and re-points) the linked worktree it starts in, so never start it in the caller's checkout:
 
 ```bash
 QAWT=$(mktemp -d)/qa
-git worktree add --detach "$QAWT" HEAD    # remove it with `git worktree remove --force "$QAWT"` on every exit
+QAOUT=$(mktemp -d)                         # artifacts live outside the worktree
+git worktree add --detach "$QAWT" HEAD     # remove it once the evidence is posted and the failed steps verified
 ```
 
 Pick the mode:
-- **PR mode** (`om-auto-qa-pr <N>`) when the repo has a tracker descriptor (`.ai/trackers/<tracker>.md`) and the Phase 2b gate did not fire. It posts the evidence itself, and QAs the PR's deployed preview where the repo configures one.
-- **Local mode** (`om-auto-qa-pr` with no PR number) otherwise. It boots the app from `$QAWT`, posts nothing, and leaves `report.md` and screenshots in its artifacts directory. Before anything goes out, scan `report.md` with Phase 2b's `$TERMS` and look at every screenshot: client data in either one stays unpublished. Then post `report.md` as the evidence comment yourself, in the format above, with the screenshots attached through the tracker descriptor's **attach-image-evidence** when it has one.
+- **PR mode** (`om-auto-qa-pr <N>`) when all hold: the repo has a tracker descriptor (`.ai/trackers/<tracker>.md`), the Phase 2b gate did not fire, and the PR carries `review` or `changes-requested`. It posts the evidence itself, and QAs the PR's deployed preview where the repo configures one. That label matters: without it (or a review verdict, which the author's own PR never gets) its review-first gate runs `om-auto-review-pr`, which autofixes and pushes to a PR its own user authored.
+- **Local mode** (`om-auto-qa-pr --base origin/<baseRefName>`, no PR number) otherwise. It boots the app from `$QAWT`, posts nothing, and leaves `report.md` and screenshots in `$QAOUT`. When the Phase 2b gate fired, scan `report.md` with its `$TERMS` and look at every screenshot first: client data in either stays unpublished. Then post `report.md` as the evidence comment yourself, in the format above, with the screenshots attached through the tracker descriptor's **attach-image-evidence** when it has one.
 
 Hand the run to a subagent on the host's mid-tier model (in Claude Code: `model: "sonnet"`), so the screenshots stay out of this context:
 
-> Work in `<$QAWT>`, a detached worktree at `<sha>`; do not run QA anywhere else. Run the `om-auto-qa-pr` skill: `om-auto-qa-pr <N>` (PR mode) or `om-auto-qa-pr` (local mode), default depth, evidence only. Do not pass `--self-qa-signoff`, `--apply-failure` or `--force`. If another run holds the PR's QA claim, stop and report it; never ask anyone. Reply with: the verdict, the head it verified, the evidence comment URL or artifacts directory, and for each failed or not-exercised step its action, expected and observed outcome and screenshot path; or the blocker it stopped on.
+> Work in `<$QAWT>`, a detached worktree at `<sha>`: prefix every shell command with `cd <$QAWT> &&`, and first confirm `git rev-parse --show-toplevel` prints it. Run QA nowhere else. Run the `om-auto-qa-pr` skill with `--artifacts <$QAOUT>`: `om-auto-qa-pr <N>` (PR mode) or `om-auto-qa-pr --base origin/<baseRefName>` (local mode), default depth, evidence only. Do not pass `--self-qa-signoff`, `--apply-failure` or `--force`. If another run holds the PR's QA claim, stop and report it; never ask anyone. Reply with: the verdict, the head it verified, the evidence comment URL or artifacts directory, and for each failed or not-exercised step its action, expected and observed outcome and screenshot path; or the blocker it stopped on.
 
 Those flags stay off on purpose:
 - **`--self-qa-signoff`:** `qa-approved` is the owner's click, applied by [Deliver to a level](../SKILL.md#deliver-to-a-level) step 7 once evidence is on the head. A self sign-off at `ready` would approve QA before the owner has seen the change.
@@ -62,8 +63,8 @@ Those flags stay off on purpose:
   - **Refuted** (the step asserts something this change doesn't claim, e.g. a state it never touched): it stays refuted, however often it repeats.
   - **A judgement call** (a design question, behaviour the spec leaves open): hand it up under Open questions in the PR body.
 
-  When no defect is left, post one comment naming the verified head and each refuted or handed-up step with its reason. That `FAIL` plus the comment is the QA evidence, and the Next moves' `Proof:` line says so (`QA FAIL at <sha>: 2 steps refuted, 1 handed up (<comment url>)`), so the owner sees it before the click that signs QA off.
-- **`PARTIAL`, or a blocker:** no proof. Name it honestly in the report and in `Now:`: `blocked: needs QA evidence — <blocker>`, plus what clears it. Blockers: no preview deployed for this head (its wait timed out), the app would not boot, the PR conflicts with its base so no preview deploys, another run holds the PR's QA claim (it clears when that run ends; a dead run's lock clears when a human adds `claim-reset`). Never call a run that didn't exercise the change a pass.
+  A `FAIL` is never proof, even with every step refuted or handed up. When no defect is left, post one comment naming the verified head and each refuted or handed-up step with its reason (scanned with `$TERMS` first when the Phase 2b gate fired), and report `blocked: QA failed — <n> steps refuted, <m> handed up (<comment url>)`. The owner decides from there.
+- **`PARTIAL`, or a blocker:** no proof. Name it honestly in the report and in `Now:`: `blocked: needs QA evidence — <blocker>`, plus what clears it. Blockers: no preview deployed for this head (its wait timed out), the app would not boot, the PR conflicts with its base so no preview deploys, another run holds the PR's QA claim (it clears when that run ends, or goes stale after 30 minutes and a rerun takes it over). Never call a run that didn't exercise the change a pass.
 
 ## 4. The head moves after QA
 
