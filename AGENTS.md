@@ -39,7 +39,8 @@ commit message, a status in a client's Slack — must carry **no non-public deta
 FSH client**: names, staff, repo names, local paths, internal spec/ticket IDs,
 name-carrying identifiers (module or env-var prefixes, service names), infrastructure,
 or their data. Only exception: a detail already public in the client's own material,
-verified rather than assumed.
+verified rather than assumed. The same holds for FSH's own non-public business: internal
+product names, platform and vendor decisions, and why we stop contributing somewhere.
 
 The trap is provenance. "Upstreams client X's field-proven module" reads as generous
 engineering and leaks a client name into a permanent public record. Keep the
