@@ -80,7 +80,7 @@ deliver writes no state of its own. Every step is skipped when proof that it alr
 
 - **Phase 2, local checks:** this session ran them on a head with the same patch-id; or CI is green on the PR's head and that head's patch-id equals HEAD's. CI runs the same gates.
 - **Phase 3, review:** this session's own review of a head with the same patch-id; or review-loop's `state.json` with `sources.local.exit: converged` at a `sources.local.reviewed_oid` whose patch-id equals HEAD's, with no blocker or major open. No such proof (a fresh session without that file): the review runs again.
-- **QA evidence:** a PR comment with a QA pass (and its screenshots) that names the head it tested, posted by this session's own login, where that head's patch-id equals HEAD's: [references/qa.md](references/qa.md).
+- **QA evidence:** a QA pass, or a human's `qa-approved` pinned by a `QA head:` comment, that names the head it tested, posted by a collaborator with write access, where that head's patch-id equals HEAD's: [references/qa.md](references/qa.md).
 - **Phase 4, push:** the PR's `headRefOid` equals HEAD.
 - **Phase 5, PR:** the PR exists; its update path runs.
 - **Phase 6, CI:** never skipped. CI has to be green on the head being merged, and a green run already on it is that proof.
@@ -591,7 +591,7 @@ Every CI wait in this skill goes through here: Phase 6, Phase 7's green check, a
 7. **Don't expand scope under cover of review feedback.** If a finding asks for a refactor beyond the PR's purpose, it comes back handed up — carry it to the user, don't build it.
 8. **Re-invoke `review-loop` only for a reason a phase names** — Phase 6's behaviour-changing CI fix and Phase 6c's QA fix are the ones. Never re-invoke a source that came back `budget-exhausted` hoping for a different answer: that count resumes by design, and past the cap the answer is a human. A source that *converged* gets its budget back, because what brings you here is new commits and they deserve the same scrutiny the first pass got. The cap never relaxes Phase 7's conditions either way.
 9. **A verdict header is not a finding; a folded one is.** Read the review body's suppressed comments alongside the inline ones, ignore the colour, verify before fixing, and never re-request a bot to turn 🔵 into 🟢. This applies whenever a PR carries a review — including the common case where a repo's bot reviews on open and nobody requested it.
-10. **Follow the repo's dev-server/port convention** when you start a service for a local test. Don't auto-launch a whole-stack dev script.
+10. **Follow the repo's dev-server/port convention** when you start a service for a local test. Don't auto-launch a whole-stack dev script; Phase 6c's QA boots the app only through the repo's own `om-prepare-test-env`, which `om-auto-qa-pr` calls.
 11. **Never move a tracker task that belongs to someone else**, and never move one to *done* on anything but a successful merge of a PR that says it closes it. A wrong status is worse than a stale one — it's read as a fact by people who weren't in this session.
 12. **Never merge or promote without the owner's click** naming the PR and the level, in this session. Without a click, stop at `ready`; a small or green change is no exception.
 13. **A hard stop is never overridden** — `do-not-merge`, `blocked`, `qa-failed`, a `CHANGES_REQUESTED` review by anyone but the clicker, an unresolved human thread. Report it and ask again once it clears.
