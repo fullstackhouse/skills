@@ -177,6 +177,8 @@ This skill is repo-agnostic; the inputs below come from the repository it runs i
 3. **The ledger is append-only and includes the rejected.** Drop the refuted ones and each round re-raises them from a reviewer who never heard the argument against them, the counter never advances, and the loop runs until the budget dies.
 4. **Verify before you fix**, refuting by default (Phase 5).
 5. **Judgement calls go to the user, not into the diff.** Design disagreements, scope questions, product decisions, deprecation-policy calls, anything with more than one defensible fix — hand up. Don't decide them silently, and don't quietly drop them: they land in the report and they qualify the closing claim.
+
+   **Each one gets its own question to the human while the loop runs, not only a line in the report.** Where the session has an asks tool (`ask_create`), raise one `decision` ask per handed-up judgement call — never one ask for several: what the reviewer asked, the impact of each option on users, scope and risk, and your pick. Without one, ask in the reply, one finding per question. Declining a *human* reviewer's request on design or scope grounds is a judgement call too: the human decides whether to disagree with their reviewer. A finding refuted by Phase 5's check is not — reply with the reason and resolve as usual. On `bot`/`human`, a judgement call's thread stays open and unanswered until the human picks; then apply the pick, re-disposition its ledger entry to `fixed` or `refuted` with who decided (Phase 4, "Unless the decision has since been taken"), reply with the pick, and resolve the thread. A pick that changes code is a fix like any other: it gets a follow-up round (Phase 7, "The last fix batch still gets reviewed") before `reviewed_oid` may move to the new HEAD. Out-of-diff findings (hard rule 6) stay in the report: they need no decision, only an owner.
 6. **Stay inside the change, and decide it mechanically.** In-diff means the finding's file appears in `git diff --name-only <base>...HEAD`. Everything else is `handed up`, not fixed — however right it is, however small the fix, however hard a later reviewer argues it belongs. The test is `git show <base>:<file>`: if the defect is already there, this branch did not cause it and does not own it.
 
    **When the two tests disagree, ownership wins.** A file can be in the diff while the defect in it
@@ -355,7 +357,7 @@ New files, or growth beyond a quarter of what was reviewed, is not a fixup — i
 
 **One commit per round**, following the repo's commit convention, its message naming the findings by ledger id. Per-round commits make the curve legible in `git log` and let a bad round be reverted without unpicking the good ones. Never amend, never force-push. Whether you *push* that commit is hard rule 7's per-source question: on `local` you never do — the caller owns publishing — and on `bot`/`human` you must, before re-requesting, or the reviewer re-reads the code you just fixed.
 
-On a `bot`/`human` round, every finding also gets a **thread reply and a resolution** — both. Reply without resolve leaves a noisy unresolved thread; resolve without reply leaves the reviewer guessing. Resolve *before* any re-request: a bot's verdict counts unresolved threads, so a fixed-but-open thread buys another lap.
+On a `bot`/`human` round, every finding except a judgement call still waiting on the human (hard rule 5) also gets a **thread reply and a resolution** — both. Reply without resolve leaves a noisy unresolved thread; resolve without reply leaves the reviewer guessing. Resolve *before* any re-request: a bot's verdict counts unresolved threads, so a fixed-but-open thread buys another lap.
 
 Under `--no-fix`, stop here: write the report with everything confirmed and proposed, and change nothing.
 
@@ -441,8 +443,8 @@ Per-round subset: <the commands, and why those>.
 <By severity: ledger id, file:line, one line on the defect and the fix, the commit.>
 
 ## Open — needs your decision (N)
-<Hard rule 5's handed-up findings. Each states the decision, the options, and what the
-loop did instead of deciding: nothing.>
+<Hard rule 5's handed-up findings. Each states the decision, the options, the ask that
+carries it (its id) or "asked in the reply", and what the loop did instead of deciding: nothing.>
 
 ## Left deliberately (N)
 <Minors and nits not worth the churn, each with the reason. Open, not resolved.>
