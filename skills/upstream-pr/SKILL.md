@@ -298,6 +298,7 @@ Confidential unless independently verified public:
 - Their repo names, local checkout paths (`~/src/<client>/…`), internal spec or ticket IDs (`SPEC-042`, `ACME-421`), Slack channels, doc URLs.
 - Identifiers that carry the name: module and table prefixes (`acme_telemetry`), env-var prefixes, package scopes, service names.
 - Infrastructure: hostnames, domains, collector/API endpoints, account and bucket IDs.
+- FSH's own non-public business: internal product names, platform and vendor decisions, and why FSH stops contributing somewhere.
 - Their data in any form: fixtures, seed data, screenshots, logs, pasted stack traces.
 
 **The exception is narrow**: the client's own project is public (an open-source repo, a published post) *and* the specific detail appears in that public material. Verify it — don't infer it from the client being well known, and don't let one public fact license the rest.
