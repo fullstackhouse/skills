@@ -4,7 +4,7 @@ Browser QA for a repo whose agent harness gates merges on it. deliver doesn't QA
 
 ## When it runs
 
-Both config conditions must hold, else skip this phase (Phase 7 still requires evidence on a PR someone else labelled `needs-qa`). Read them from the copy on the release target this PR lands on (for a stacked PR, its parent's), so a PR can't switch off its own QA:
+Both config conditions must hold, else skip this phase (with `qaGate: true`, Phase 7 still requires evidence on a PR someone else labelled `needs-qa`; with `qaGate` off that label is advisory, as the om pipeline config defines it). Read them from the copy on the release target this PR lands on (for a stacked PR, its parent's), so a PR can't switch off its own QA:
 
 ```bash
 git fetch origin <release target> || exit 1              # a failed fetch is `blocked`, never "not gated"
