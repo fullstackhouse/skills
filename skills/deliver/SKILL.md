@@ -47,7 +47,7 @@ This skill is repo-agnostic. The concrete commands, reviewer, and merge policy c
 - **Human reviewers** — the `## Skill profile` key **`reviewers`** (plural), a distinct knob: who to request when a Deliver click meets a missing approval the clicker cannot bypass ([Deliver to a level](#deliver-to-a-level), step 8). Unset, a candidate is derived from recent merged PRs.
 - **Levels** — read from the repo's workflows, never configured: see [Levels](#levels). An `ownerCanSelfMerge` profile key is ignored; the owner's click is what authorizes `--admin` ([Deliver to a level](#deliver-to-a-level), step 8).
 - **Its own delivery skills** — a repo whose agent docs route PRs through its own delivery skills (an Open Mercato app that carries the `om-*` pipeline in `.ai/skills`) delivers through those. There, this skill may still take a change to `ready` when another skill calls it, but it never merges or promotes, and lists no moves: the merge belongs to that pipeline, so name it in the report instead.
-- **QA gate** — `qaGate: true` in `.ai/agentic.config.json` plus an installed `om-auto-qa-pr` skill switch Phase 6c on: deliver labels the PR `needs-qa` or `skip-qa` and has that skill QA a change that needs it. See [references/qa.md](references/qa.md).
+- **QA gate** — `qaGate: true` and `labels.enabled: true` in `.ai/agentic.config.json` switch Phase 6c on: deliver labels the PR `needs-qa` or `skip-qa` and has that skill QA a change that needs it. See [references/qa.md](references/qa.md).
 - **Dev-server / port convention** — if the repo documents one (e.g. a worktree port rule), follow it whenever you need to start a service for a local test.
 - **Tracker + its status vocabulary** — from the `## Skill profile` (`tracker`). If the repo documents which states mean *in progress*, *in review* and *done*, this skill moves the task along with the PR (Phases 5b and 7b). If it documents a tracker but no vocabulary, don't guess at state names — report the task's current state in Phase 8 instead.
 
@@ -80,7 +80,7 @@ deliver writes no state of its own. Every step is skipped when proof that it alr
 
 - **Phase 2, local checks:** this session ran them on a head with the same patch-id; or CI is green on the PR's head and that head's patch-id equals HEAD's. CI runs the same gates.
 - **Phase 3, review:** this session's own review of a head with the same patch-id; or review-loop's `state.json` with `sources.local.exit: converged` at a `sources.local.reviewed_oid` whose patch-id equals HEAD's, with no blocker or major open. No such proof (a fresh session without that file): the review runs again.
-- **QA evidence:** a PR comment with the QA result (pass/fail, screenshots) that names the head it tested, and that head's patch-id equals HEAD's. Only a pass is proof; which comment counts: [references/qa.md](references/qa.md).
+- **QA evidence:** a PR comment with the QA result (pass/fail, screenshots) that names the head it tested, and that head's patch-id equals HEAD's. Only a comment by this session's own login counts, and only a pass, or a fail whose every failed step was refuted or handed up: [references/qa.md](references/qa.md).
 - **Phase 4, push:** the PR's `headRefOid` equals HEAD.
 - **Phase 5, PR:** the PR exists; its update path runs.
 - **Phase 6, CI:** never skipped. CI has to be green on the head being merged, and a green run already on it is that proof.
@@ -494,11 +494,11 @@ Two things belong to this skill, not that one:
 
 ### 6c. QA — only if the repo gates on it
 
-Runs when `.ai/agentic.config.json` has `qaGate: true` and the repo installs the `om-auto-qa-pr` skill; otherwise skip it. Follow [references/qa.md](references/qa.md):
+Runs when `.ai/agentic.config.json` has `qaGate: true` and `labels.enabled: true`; otherwise skip it. Follow [references/qa.md](references/qa.md):
 
 1. **Classify** the diff, every run: a change a person sees or does in the app needs QA (`needs-qa`); docs, tests, CI, dependencies or tooling only get `skip-qa` with a one-line reason.
-2. **QA it** once CI is green on HEAD, unless a passing QA comment already covers this patch-id: `om-auto-qa-pr <N>` in a subagent, evidence only. Never `--self-qa-signoff`: `qa-approved` is the owner's click ([Deliver to a level](#deliver-to-a-level), step 7).
-3. **A failed QA step is a finding:** verify it and fix it like a review finding; the fix goes back through Phase 3, the CI loop and this phase on the new head. An environment blocker (no preview for this head, a base conflict, another run's QA claim) is reported, never passed off as a pass.
+2. **QA it** once CI is green on HEAD, unless QA evidence already covers this patch-id: `om-auto-qa-pr` in a subagent, in a throwaway worktree, evidence only. Never `--self-qa-signoff`: `qa-approved` is the owner's click ([Deliver to a level](#deliver-to-a-level), step 7). Where the Phase 2b gate fired, QA runs locally and you publish its evidence only after the scan.
+3. **A failed QA step is a finding:** verify it, fix a real defect like a review finding (back through Phase 3, the CI loop and this phase on the new head), and record a refuted or handed-up step instead of fixing it. An environment blocker (no preview for this head, a base conflict, another run's QA claim, the skill not installed) is reported, never passed off as a pass.
 
 ### 7. Ready — and the Next moves
 
@@ -523,7 +523,7 @@ This phase never merges. It decides whether the PR is `ready` and hands the deci
   The short-circuit is load-bearing, not an optimisation: `--head` matches on branch *name* and includes cross-repository PRs, so one open fork PR whose head branch is called `main` would otherwise mark **every** PR in the repo as stacked.
 
   A hit means the base is itself an open PR waiting to land. Merging into it folds this work into that PR, enlarging a diff someone is mid-review on, and ships nothing. Never retarget the base yourself. (Deliver to a level's rebase-and-prove is the one exception: the owner's approval covers that retarget.) On a `--base` run this hit is the designed outcome, not an accident: a stack merges bottom-up. Report it as `blocked-on-parent-PR` with the parent's number — a healthy stack waiting its turn, not a failure — and still list the moves: they carry `--parent`, and a click waits for the parent to land. AND
-- **QA evidence is on the head** when the PR carries `needs-qa`, or Phase 6c found the change needs QA ([Proof](#proof)). Without it, report what Phase 6c reported: `blocked: QA failed: <step>`, or `blocked: needs QA evidence` with the blocker. AND
+- **QA evidence is on the head** when the PR carries `needs-qa`, or Phase 6c found the change needs QA ([Proof](#proof)). Without it, report what Phase 6c named: `blocked: needs QA evidence — <blocker>`, or `blocked: QA failed: <step>` when a defect survived three fixes. AND
 - All CI checks on the PR are green (`gh pr checks <N>` — wait for them as **Waiting on CI** says, and resolve any `[FAIL]` against the head commit's check-runs per Phase 6 before calling it red), AND
 - **The remote carries what you reviewed and fixed:**
 
@@ -589,7 +589,7 @@ Every CI wait in this skill goes through here: Phase 6, Phase 7's green check, a
 5. **Never merge on a review that didn't cover this change.** "A review happened" and "a review of this code happened" are different facts, and only the second may gate a merge. `sources.local.reviewed_oid` is the one that counts — the fresh-context review's own coverage, not the newest HEAD some source happened to look at — at HEAD or at a head with the same patch-id. The owner's click never stands in for the review: with no proof of one, the review runs.
 6. **Never publish a client's non-public details** into a public repo or one owned by anyone but that client — not in the diff, the commit messages, the PR body, or a review reply. See the Phase 2b gate. It's the one failure here a later commit can't undo.
 7. **Don't expand scope under cover of review feedback.** If a finding asks for a refactor beyond the PR's purpose, it comes back handed up — carry it to the user, don't build it.
-8. **Re-invoke `review-loop` only for a reason a phase names** — Phase 6's behaviour-changing CI fix is the one. Never re-invoke a source that came back `budget-exhausted` hoping for a different answer: that count resumes by design, and past the cap the answer is a human. A source that *converged* gets its budget back, because what brings you here is new commits and they deserve the same scrutiny the first pass got. The cap never relaxes Phase 7's conditions either way.
+8. **Re-invoke `review-loop` only for a reason a phase names** — Phase 6's behaviour-changing CI fix and Phase 6c's QA fix are the ones. Never re-invoke a source that came back `budget-exhausted` hoping for a different answer: that count resumes by design, and past the cap the answer is a human. A source that *converged* gets its budget back, because what brings you here is new commits and they deserve the same scrutiny the first pass got. The cap never relaxes Phase 7's conditions either way.
 9. **A verdict header is not a finding; a folded one is.** Read the review body's suppressed comments alongside the inline ones, ignore the colour, verify before fixing, and never re-request a bot to turn 🔵 into 🟢. This applies whenever a PR carries a review — including the common case where a repo's bot reviews on open and nobody requested it.
 10. **Follow the repo's dev-server/port convention** when you start a service for a local test. Don't auto-launch a whole-stack dev script.
 11. **Never move a tracker task that belongs to someone else**, and never move one to *done* on anything but a successful merge of a PR that says it closes it. A wrong status is worse than a stale one — it's read as a fact by people who weren't in this session.
