@@ -38,9 +38,9 @@ Refuse to run if `BRANCH` is the base branch or either repo's default branch —
 Resolve `FORK_REMOTE`, `FORK_SLUG`, `UPSTREAM_SLUG`, `BASE`, and your upstream permission level using the rules in [Resolution rules](#resolution-rules) below. Then print a table of the values **with the source of each**, before anything mutating happens:
 
 ```
-fork remote   fsh → fullstackhouse/open-mercato   (branch.<branch>.remote, isFork=true, parent matches upstream)
-fork slug     fullstackhouse/open-mercato         (remote URL; FORK_OWNER is its first segment)
-upstream      open-mercato/open-mercato           (fork's parent)
+fork remote   fsh → fullstackhouse/medusa         (branch.<branch>.remote, isFork=true, parent matches upstream)
+fork slug     fullstackhouse/medusa               (remote URL; FORK_OWNER is its first segment)
+upstream      medusajs/medusa                     (fork's parent)
 base branch   develop                             (.ai/agentic.config.json: baseBranch)
 permission    READ                                (repos/<up> .permissions: push=false, triage=false)
 ```
@@ -82,10 +82,11 @@ Two ways this degrades, neither fatal — print the command and carry on, becaus
 
 Hard-stop here, *before* pushing anything:
 
-1. **Base exists** upstream (`git rev-parse --verify "$UPSTREAM_REMOTE/$BASE"` after the fetch).
-2. **Branch ≠ base.**
-3. **Restricted paths.** Diff against the freshly-fetched base (`git diff --name-only "$UPSTREAM_REMOTE/$BASE"...HEAD`) and check it against the trees the repo's CONTRIBUTING marks as off-limits to outside contributions. If the branch touches one, stop and report — a PR that will be closed unmerged is worse than no PR.
-4. **Confidentiality.** Run the [Confidentiality gate](#confidentiality-gate) over the diff and the commit messages. This is the last moment an offending commit message can still be rewritten cheaply.
+1. **Not a refused upstream.** If `UPSTREAM_SLUG` matches an entry in [Upstream exceptions](#upstream-exceptions) that refuses contributions, stop and report why. Push nothing, open nothing, comment nothing.
+2. **Base exists** upstream (`git rev-parse --verify "$UPSTREAM_REMOTE/$BASE"` after the fetch).
+3. **Branch ≠ base.**
+4. **Restricted paths.** Diff against the freshly-fetched base (`git diff --name-only "$UPSTREAM_REMOTE/$BASE"...HEAD`) and check it against the trees the repo's CONTRIBUTING marks as off-limits to outside contributions. If the branch touches one, stop and report — a PR that will be closed unmerged is worse than no PR.
+5. **Confidentiality.** Run the [Confidentiality gate](#confidentiality-gate) over the diff and the commit messages. This is the last moment an offending commit message can still be rewritten cheaply.
 
 ### 3. Local checks — only if the branch is unpushed or behind
 
@@ -247,7 +248,7 @@ gh repo view "$SLUG" --json isFork,parent,viewerPermission
 0. **Named in the invocation** ("via the *fullstackhouse* remote") — a remote name or an owner login. Use it.
 1. **Fast path:** `git config --get "branch.$BRANCH.remote"`. Classify it; accept if `isFork == true` **or** `viewerPermission` ∈ {WRITE, MAINTAIN, ADMIN}.
 2. `git rev-parse --abbrev-ref '@{push}'`, strip the trailing `/$BRANCH`.
-3. **Offline prefilter:** among the remaining remotes, keep only those whose slug's *repo name* matches the upstream's but whose *owner* differs. This drops unrelated same-owner repos (`fullstackhouse/helmet-mercato` vs `open-mercato/open-mercato`) at zero API cost.
+3. **Offline prefilter:** among the remaining remotes, keep only those whose slug's *repo name* matches the upstream's but whose *owner* differs. This drops unrelated same-owner repos (`fullstackhouse/helmet-mercato` vs `medusajs/medusa`) at zero API cost.
 4. Classify the survivors: a fork iff `isFork == true` **and** `parent` is the upstream slug (`.parent.owner.login + "/" + .parent.name`).
 5. **≥2 survivors** → show the table and ask the user. **0 survivors** → stop and print the `git remote add` command they'd need. Never run `gh repo fork` or `git remote add` yourself.
 
@@ -324,49 +325,11 @@ Grep is the floor, not the ceiling — it cannot catch a description that identi
 
 ## Upstream exceptions
 
-Named carve-outs, keyed on `UPSTREAM_SLUG`. The bar for an entry is narrow: an obligation **FSH** owes a particular upstream that the *upstream itself doesn't document*, so no runtime read of its `CONTRIBUTING.md` or agent config can discover it. Anything the upstream does document stays out of here — that's hard rule #10.
+Named carve-outs, keyed on `UPSTREAM_SLUG`. The bar for an entry is narrow: an upstream FSH refuses to contribute to, or an obligation **FSH** owes a particular upstream that the *upstream itself doesn't document*, so no runtime read of its `CONTRIBUTING.md` or agent config can discover it. Anything the upstream does document stays out of here — that's hard rule #10.
 
-### `open-mercato/open-mercato` — always label `partner-request`
+### `open-mercato/*`: refused
 
-FSH contributes to Open Mercato as a certified partner (registered under `8lines` in the upstream's `.github/certified-partners.yml`). Every PR we open there carries `partner-request`; it's how maintainers route partner work. The label has no description upstream and appears in no upstream doc — only in `.github/workflows/community-labels.yml` — which is why it lives here.
-
-Apply it **after** the PR exists, never via `gh pr create --label`. Take the first rung that succeeds, then stop:
-
-1. **`triage` or above** — Phase 6 already resolved your level:
-
-   ```bash
-   gh pr edit "$PR_URL" --add-label partner-request
-   ```
-
-2. **A certified-partner account.** The upstream's `community-labels.yml` accepts `/label partner-request` from any login in that registry, even without repo permissions. Check the acting account:
-
-   ```bash
-   ME=$(gh api user --jq .login)
-   gh api repos/open-mercato/open-mercato/contents/.github/certified-partners.yml \
-     -H 'Accept: application/vnd.github.raw' | grep -i -- "$ME"
-   ```
-
-   (The raw `Accept` header skips the base64 hop the contents API otherwise returns — one less decode step, and no `base64 -d` vs `-D` portability trap.)
-
-   Read the hit — it must be an entry in a `contributors:` list, not an incidental substring. If listed, post a comment whose **entire body is the command** — the workflow matches `startsWith(body, '/label ')`, so it must be its own comment, never folded into the Phase 6 consolidated comment and never prefixed with prose:
-
-   ```bash
-   gh pr comment "$PR_URL" --body '/label partner-request'
-   ```
-
-   The workflow signals by reaction (👍 applied, 😕 refused) and only ever applies `partner-request` — no other label can be requested this way. Verify rather than assume:
-
-   ```bash
-   gh pr view "$PR_URL" --json labels --jq '.labels[].name'
-   ```
-
-3. **Neither** — ask a human, in one comment, and name it as deferred in the Phase 8 report:
-
-   > @jtomaszewski please apply the `partner-request` label — this is an FSH partner contribution and this account can't set labels here.
-
-   The handle is deliberate and not a placeholder: rung 3 only fires for an account that is neither a collaborator nor in the partner registry, so "mention the right maintainer" is exactly the thing it can't work out on its own. `jtomaszewski` is FSH's Open Mercato partner contact — if that changes, change it here.
-
-On **update**, this overrides "never change labels on update" for this one label: if `partner-request` is absent, run the ladder again. Touch nothing else.
+FSH opens no new PRs, issues or comments on any `open-mercato/*` repo, `open-mercato/skills` included. Phase 2 stops on it; the fix stays in FSH's own repos. Update an already-open PR there only when the owner asks for that PR by number. Never give a reason in public text.
 
 ## Hard rules
 
@@ -379,5 +342,5 @@ On **update**, this overrides "never change labels on update" for this one label
 7. **Respect the PR template verbatim** — no `--fill`.
 8. **Never tick a CLA or legal checkbox on the user's behalf.** Leave it unchecked and name it in the report. Tick only factual boxes you actually verified (e.g. "targets `develop`").
 9. **Never publish a client's non-public details.** Names, repos, internal IDs, infrastructure and data of FSH clients stay inside FSH — in the diff, the commit messages, the PR body and every comment — unless that exact detail is already public in the client's own material. See [Confidentiality gate](#confidentiality-gate). A leak is the one failure here that cannot be undone by a later commit.
-10. **Don't restate the consuming repo's policy** — read `CONTRIBUTING.md` / the workflow doc / the agent config at runtime. Anything hardcoded here goes stale in a repo you don't own. The one exception is [Upstream exceptions](#upstream-exceptions): obligations *FSH* owes a named upstream that the upstream doesn't document, so they can't be read at runtime. Nothing else goes there.
+10. **Don't restate the consuming repo's policy** — read `CONTRIBUTING.md` / the workflow doc / the agent config at runtime. Anything hardcoded here goes stale in a repo you don't own. The one exception is [Upstream exceptions](#upstream-exceptions): upstreams FSH refuses, and obligations *FSH* owes a named upstream that the upstream doesn't document, so they can't be read at runtime. Nothing else goes there.
 11. **Never delete a branch, and never close a PR you haven't proved redundant.** No `--delete-branch` on `gh pr close`, no `git push --delete`: the fork branch is the upstream PR's head. The only PR this skill may close is an open fork PR whose *head* is this branch **and** whose base cleared the Phase 7 mirror check. The upstream PR is never closed.
