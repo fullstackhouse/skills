@@ -66,7 +66,7 @@ Those flags stay off on purpose:
   - **Refuted** (the step asserts something this change doesn't claim, e.g. a state it never touched): it stays refuted, however often it repeats.
   - **A judgement call** (a design question, behaviour the spec leaves open): hand it up under Open questions in the PR body.
 
-  A `FAIL` is never proof, even with every step refuted or handed up. When no defect is left, post one comment naming the verified head and each refuted or handed-up step with its reason (scanned with `$TERMS` first when the Phase 2b gate fired), and report `blocked: QA failed — <n> steps refuted, <m> handed up (<comment url>)`. The owner decides from there.
+  A `FAIL` is never proof, even with every step refuted or handed up. When no defect is left, post one comment naming the verified head and each refuted or handed-up step with its reason (scanned with `$TERMS` first when the Phase 2b gate fired), and report `blocked: QA failed — <n> steps refuted, <m> handed up (<comment url>)`. It stays blocked until a human QAs the change; deliver never turns a `FAIL` into proof.
 - **`PARTIAL`, or a blocker:** no proof. Name it honestly in the report and in `Now:`: `blocked: needs QA evidence — <blocker>`, plus what clears it. Blockers: no preview deployed for this head (its wait timed out), the app would not boot, the PR conflicts with its base so no preview deploys, another run holds the PR's QA claim (it clears when that run ends; a stuck run's claim goes stale or clears when a human stops it and adds `claim-reset`). Never call a run that didn't exercise the change a pass.
 
 ## 4. The head moves after QA
