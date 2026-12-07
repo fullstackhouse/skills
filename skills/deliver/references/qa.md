@@ -4,11 +4,12 @@ Browser QA for a repo whose agent harness gates merges on it. deliver doesn't QA
 
 ## When it runs
 
-Both config conditions must hold, else skip this phase (Phase 7 still requires evidence on a PR someone else labelled `needs-qa`). Read them from the release target's copy, so a PR can't switch off its own QA:
+Both config conditions must hold, else skip this phase (Phase 7 still requires evidence on a PR someone else labelled `needs-qa`). Read them from the copy on the release target this PR lands on (for a stacked PR, its parent's), so a PR can't switch off its own QA:
 
 ```bash
+git fetch origin <release target> || exit 1              # a failed fetch is `blocked`, never "not gated"
 git show "origin/<release target>:.ai/agentic.config.json" 2>/dev/null |
-  jq -e '.qaGate == true and .labels.enabled == true' >/dev/null && echo gated
+  jq -e '.qaGate == true and .labels.enabled == true' >/dev/null && echo gated   # no file: not gated
 ```
 
 - **`qaGate: true`** — the repo gates merges on QA.
@@ -34,7 +35,7 @@ Only once Phase 6 has CI green on HEAD: QA of a head that CI fixes will replace 
 
 **Proof first.** Two kinds of comment count as QA evidence, each naming the head it tested:
 - **Automated:** `om-auto-qa-pr`'s comment, headed `## 📸 UI QA evidence — <verdict>`, with a `**Verified:** <branch> @ <short sha>` line.
-- **A human's QA:** a comment granting `qa-approved` with a `QA head: <sha>` line, the om pipeline's pin for a QA reviewer's verdict, while the PR still carries `qa-approved`.
+- **A pinned `qa-approved`** (a QA reviewer's, or a self-QA sign-off): a comment granting `qa-approved` with a `QA head: <sha>` line, the om pipeline's pin for a QA reviewer's verdict, while the PR still carries `qa-approved`.
 
 Count only comments by a collaborator with write access or higher (`gh api "repos/$SLUG/collaborators/<login>/permission" --jq .permission`); anyone can comment on a public PR. Read them with `gh api "repos/$SLUG/issues/<N>/comments" --paginate --jq '.[] | {user: .user.login, url: .html_url, body}'`. Of those whose sha is hex, resolves (`git rev-parse <sha>^{commit}` after a fetch) and has HEAD's patch-id (`"${CLAUDE_SKILL_DIR}/scripts/patch-id.sh" origin/<baseRefName> HEAD <sha>`), the newest decides. A `PASS` or a human `qa-approved` covers this change: skip the run and name the comment. A `FAIL` followed by your own refutation comment (step 3) for this patch-id means nothing changed since: skip the run and report the same `blocked`. A sha that doesn't resolve is not proof.
 
@@ -70,7 +71,7 @@ Those flags stay off on purpose:
   - **Refuted** (the step asserts something this change doesn't claim, e.g. a state it never touched): it stays refuted, however often it repeats.
   - **A judgement call** (a design question, behaviour the spec leaves open): hand it up under Open questions in the PR body.
 
-  A `FAIL` is never proof, even with every step refuted or handed up. When no defect is left, post one comment naming the verified head and each refuted or handed-up step with its reason (scanned with `$TERMS` first when the Phase 2b gate fired), and report `blocked: QA failed — <n> steps refuted, <m> handed up (<comment url>)`. It stays blocked until a human QAs the change: a collaborator with write access applies `qa-approved` with a `QA head: <sha>` comment for this head. deliver never turns a `FAIL` into proof.
+  A `FAIL` is never proof, even with every step refuted or handed up. When no defect is left, post one comment naming the verified head and each refuted or handed-up step with its reason (scanned with `$TERMS` first when the Phase 2b gate fired), and report `blocked: QA failed — <n> steps refuted, <m> handed up (<comment url>); clears when a write collaborator QAs it and applies qa-approved with a QA head: line`. It stays blocked until a human QAs the change: a collaborator with write access applies `qa-approved` with a `QA head: <sha>` comment for this head. deliver never turns a `FAIL` into proof.
 - **`PARTIAL`, or a blocker:** no proof. Name it honestly in the report and in `Now:`: `blocked: needs QA evidence — <blocker>`, plus what clears it. Blockers: no preview deployed for this head (its wait timed out), the app would not boot, the PR conflicts with its base so no preview deploys, another run holds the PR's QA claim (it clears when that run ends; a stuck run's claim goes stale or clears when a human stops it and adds `claim-reset`). Never call a run that didn't exercise the change a pass.
 
 ## 4. The head moves after QA

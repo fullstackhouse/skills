@@ -47,7 +47,7 @@ This skill is repo-agnostic. The concrete commands, reviewer, and merge policy c
 - **Human reviewers** — the `## Skill profile` key **`reviewers`** (plural), a distinct knob: who to request when a Deliver click meets a missing approval the clicker cannot bypass ([Deliver to a level](#deliver-to-a-level), step 8). Unset, a candidate is derived from recent merged PRs.
 - **Levels** — read from the repo's workflows, never configured: see [Levels](#levels). An `ownerCanSelfMerge` profile key is ignored; the owner's click is what authorizes `--admin` ([Deliver to a level](#deliver-to-a-level), step 8).
 - **Its own delivery skills** — a repo whose agent docs route PRs through its own delivery skills (an Open Mercato app that carries the `om-*` pipeline in `.ai/skills`) delivers through those. There, this skill may still take a change to `ready` when another skill calls it, but it never merges or promotes, and lists no moves: the merge belongs to that pipeline, so name it in the report instead.
-- **QA gate** — `qaGate: true` and `labels.enabled: true` in `.ai/agentic.config.json` switch Phase 6c on: deliver labels the PR `needs-qa` or `skip-qa` and has the `om-auto-qa-pr` skill QA a change that needs it. See [references/qa.md](references/qa.md).
+- **QA gate** — `qaGate: true` and `labels.enabled: true` in the release target's `.ai/agentic.config.json` switch Phase 6c on: deliver labels the PR `needs-qa` or `skip-qa` and has the `om-auto-qa-pr` skill QA a change that needs it. See [references/qa.md](references/qa.md).
 - **Dev-server / port convention** — if the repo documents one (e.g. a worktree port rule), follow it whenever you need to start a service for a local test.
 - **Tracker + its status vocabulary** — from the `## Skill profile` (`tracker`). If the repo documents which states mean *in progress*, *in review* and *done*, this skill moves the task along with the PR (Phases 5b and 7b). If it documents a tracker but no vocabulary, don't guess at state names — report the task's current state in Phase 8 instead.
 
@@ -109,7 +109,7 @@ Proof: review <…>; CI <…>; QA <…>
   ```
   `read` or `triage` gets no moves; say why. `write` and `maintain` get every level; on a `REVIEW_REQUIRED` PR their click requests a review and goes on once it is approved. `admin` gets every level, and their click merges past a missing approval (step 8). A dispatched level whose environment has required reviewers that don't include the clicker (`gh api repos/$SLUG/environments/<env> --jq .protection_rules`) caps the moves below it.
 - **Not ready:** no moves, except for a PR that only waits on its parent PR (its move waits for the parent). `Now:` says what blocks. A hard stop is not ready: list no moves, even the one just chosen.
-- **Blocked:** `Now: blocked (<reason>)` and what clears it, in the owner's terms. Don't ask the owner to do what a move would do: a chosen move is already the QA sign-off, so never say QA sign-off or `qa-approved` is still needed.
+- **Blocked:** `Now: blocked (<reason>)` and what clears it, in the owner's terms. Don't ask the owner to do what a move would do: a chosen move is already the QA sign-off, so never say QA sign-off or `qa-approved` is still needed. The one exception is a QA `FAIL` whose steps were all refuted or handed up ([Phase 6c](#6c-qa--only-if-the-repo-gates-on-it)): no move signs that off, so say what clears it, a write collaborator's `qa-approved` with a `QA head: <sha>` comment for this head.
 - **Waiting:** while carrying out a move, `Now:` says what it waits on (`CI on #<N>`, `staging deploy`) and the moves are empty. When the owner's move is next, list the remaining ones. At the top level: `Now: on <level>`, no moves.
 
 ## Deliver to a level
@@ -494,7 +494,7 @@ Two things belong to this skill, not that one:
 
 ### 6c. QA — only if the repo gates on it
 
-Runs when `.ai/agentic.config.json` has `qaGate: true` and `labels.enabled: true`; otherwise skip it. Follow [references/qa.md](references/qa.md):
+Runs when the release target's copy of `.ai/agentic.config.json` has `qaGate: true` and `labels.enabled: true`; otherwise skip it. Follow [references/qa.md](references/qa.md):
 
 1. **Classify** the diff, every run: a change a person sees or does in the app needs QA (`needs-qa`); docs, tests, CI, dependencies or tooling only get `skip-qa` with a one-line reason.
 2. **QA it** once CI is green on HEAD, unless QA evidence already covers this patch-id: `om-auto-qa-pr` in a subagent, in a throwaway worktree, evidence only. Never `--self-qa-signoff`: `qa-approved` is the owner's click ([Deliver to a level](#deliver-to-a-level), step 7). Where the Phase 2b gate fired, QA runs locally and you publish its evidence only after the scan.
