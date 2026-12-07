@@ -80,7 +80,7 @@ deliver writes no state of its own. Every step is skipped when proof that it alr
 
 - **Phase 2, local checks:** this session ran them on a head with the same patch-id; or CI is green on the PR's head and that head's patch-id equals HEAD's. CI runs the same gates.
 - **Phase 3, review:** this session's own review of a head with the same patch-id; or review-loop's `state.json` with `sources.local.exit: converged` at a `sources.local.reviewed_oid` whose patch-id equals HEAD's, with no blocker or major open. No such proof (a fresh session without that file): the review runs again.
-- **QA evidence:** a PR comment with the QA result (pass/fail, screenshots) that names the head it tested, and that head's patch-id equals HEAD's. Only a pass counts, posted by this session's own login: [references/qa.md](references/qa.md).
+- **QA evidence:** a PR comment with a QA pass (and its screenshots) that names the head it tested, posted by this session's own login, where that head's patch-id equals HEAD's: [references/qa.md](references/qa.md).
 - **Phase 4, push:** the PR's `headRefOid` equals HEAD.
 - **Phase 5, PR:** the PR exists; its update path runs.
 - **Phase 6, CI:** never skipped. CI has to be green on the head being merged, and a green run already on it is that proof.

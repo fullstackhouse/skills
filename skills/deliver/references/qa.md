@@ -13,6 +13,7 @@ jq -e '.qaGate == true and .labels.enabled == true' "$CONFIG" >/dev/null 2>&1 &&
 
 - **`qaGate: true`** — the repo gates merges on QA.
 - **`labels.enabled: true`** — the gate keys on the `needs-qa` label, so with labels off there is nothing to gate on.
+
 Then check that **`om-auto-qa-pr` is installed:** the host lists it among its skills (repo-level or user-level; repos often install it globally and keep only an override in `.ai/skills/`). With the config gated and the skill missing, still classify and label, then report `blocked: needs QA evidence — om-auto-qa-pr is not installed`. Never skip QA silently in a gated repo.
 
 ## 1. Classify the change (every run)
@@ -36,13 +37,15 @@ Only once Phase 6 has CI green on HEAD: QA of a head that CI fixes will replace 
 **Otherwise run it, in a throwaway worktree.** `om-auto-qa-pr` reuses (and re-points) the linked worktree it starts in, so never start it in the caller's checkout:
 
 ```bash
-QAWT=$(mktemp -d)/qa
+QAWT="$(cd "$(mktemp -d)" && pwd -P)/qa"  # resolved, so it matches what git prints
 QAOUT=$(mktemp -d)                         # artifacts live outside the worktree
-git worktree add --detach "$QAWT" HEAD     # remove it once the evidence is posted and the failed steps verified
+git worktree add --detach "$QAWT" HEAD
+# on every exit, once any evidence is posted and the failed steps verified:
+#   git worktree remove --force "$QAWT"; rm -rf "$QAOUT"
 ```
 
 Pick the mode:
-- **PR mode** (`om-auto-qa-pr <N>`) when all hold: the repo has a tracker descriptor (`.ai/trackers/<tracker>.md`), the Phase 2b gate did not fire, and the PR carries `review` or `changes-requested`. It posts the evidence itself, and QAs the PR's deployed preview where the repo configures one. That label matters: without it (or a review verdict, which the author's own PR never gets) its review-first gate runs `om-auto-review-pr`, which autofixes and pushes to a PR its own user authored.
+- **PR mode** (`om-auto-qa-pr <N>`) when all hold: the repo has a tracker descriptor (`.ai/trackers/<tracker>.md`), the Phase 2b gate did not fire, and the PR carries `review` or `changes-requested`. It posts the evidence itself, and QAs the PR's deployed preview where the repo configures one. That label matters: without it (or a reviewer's verdict) its review-first gate runs `om-auto-review-pr`, which autofixes and pushes to a PR its own user authored.
 - **Local mode** (`om-auto-qa-pr --base origin/<baseRefName>`, no PR number) otherwise. It boots the app from `$QAWT`, posts nothing, and leaves `report.md` and screenshots in `$QAOUT`. When the Phase 2b gate fired, scan `report.md` with its `$TERMS` and look at every screenshot first: client data in either stays unpublished. Then post `report.md` as the evidence comment yourself, in the format above, with the screenshots attached through the tracker descriptor's **attach-image-evidence** when it has one.
 
 Hand the run to a subagent on the host's mid-tier model (in Claude Code: `model: "sonnet"`), so the screenshots stay out of this context:
@@ -64,7 +67,7 @@ Those flags stay off on purpose:
   - **A judgement call** (a design question, behaviour the spec leaves open): hand it up under Open questions in the PR body.
 
   A `FAIL` is never proof, even with every step refuted or handed up. When no defect is left, post one comment naming the verified head and each refuted or handed-up step with its reason (scanned with `$TERMS` first when the Phase 2b gate fired), and report `blocked: QA failed — <n> steps refuted, <m> handed up (<comment url>)`. The owner decides from there.
-- **`PARTIAL`, or a blocker:** no proof. Name it honestly in the report and in `Now:`: `blocked: needs QA evidence — <blocker>`, plus what clears it. Blockers: no preview deployed for this head (its wait timed out), the app would not boot, the PR conflicts with its base so no preview deploys, another run holds the PR's QA claim (it clears when that run ends, or goes stale after 30 minutes and a rerun takes it over). Never call a run that didn't exercise the change a pass.
+- **`PARTIAL`, or a blocker:** no proof. Name it honestly in the report and in `Now:`: `blocked: needs QA evidence — <blocker>`, plus what clears it. Blockers: no preview deployed for this head (its wait timed out), the app would not boot, the PR conflicts with its base so no preview deploys, another run holds the PR's QA claim (it clears when that run ends; a stuck run's claim goes stale or clears when a human stops it and adds `claim-reset`). Never call a run that didn't exercise the change a pass.
 
 ## 4. The head moves after QA
 
