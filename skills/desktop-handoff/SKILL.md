@@ -15,7 +15,7 @@ The brief always goes out as a file — `TASK.md` in a temp dir — because it i
 
 **The user starts the other session by hand.** That is the approval gate: nothing happens until a person pastes a command. Never spawn it yourself.
 
-**If this session runs under Paseo on the user's own machine and the step is web work, use `signed-in-browser` instead**: it starts a Codex agent on the user's Chrome itself, so nobody pastes a command.
+**If this session runs under Paseo on the user's own machine and the step is web work, use `signed-in-browser` instead**: it drives the user's Chrome itself (Claude in Chrome, then Codex), so nobody pastes a command.
 
 **If Claude Desktop is on this machine and the step is browser work, prefer `claude-desktop-handoff`.** It spends two things this skill cannot assume: a shared filesystem, which makes `ASK.md`/`REPLY.md` a real back-channel so a wrong assumption is resolved without a round trip through the user, and Desktop driving the user's already-logged-in Chrome. Come back here when the hand might be a different runtime, a different OS, or not Claude at all.
 
