@@ -32,6 +32,15 @@ New skill? Also add a row to the README's skill table.
 
 After a new skill merges, offer to announce it in Slack #devs: one ask holding a Polish draft that says what the skill does, when to reach for it, and one example, plus how to get it (`claude plugin update fsh@fullstackhouse-skills`). Post only when the owner clicks.
 
+## Delivery rules live in om-skills
+
+A generic delivery rule (how any agent plans, checks, reviews, QAs or merges a PR, true in any
+repo) has one home: `fullstackhouse/om-skills`, as `references/fsh-<topic>.md` in the om skill
+that enforces it. Skills here keep only FSH policy (the owner's click and levels, asks,
+confidentiality, patch-id proofs, host mechanics) and **name** the om file instead of restating
+it: "follow `om-auto-fix-pr`'s `references/fsh-flake-rerun.md`", then any `FSH:` delta. A review
+of a PR here flags a restated generic rule as a finding: move it to om-skills.
+
 ## Client confidentiality
 
 Anything a skill publishes outside FSH — a PR to a repo we don't own, a public diff or

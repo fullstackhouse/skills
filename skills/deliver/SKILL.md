@@ -47,6 +47,7 @@ This skill is repo-agnostic. The concrete commands, reviewer, and merge policy c
 - **Human reviewers** — the `## Skill profile` key **`reviewers`** (plural), a distinct knob: who to request when a Deliver click meets a missing approval the clicker cannot bypass ([Deliver to a level](#deliver-to-a-level), step 8). Unset, a candidate is derived from recent merged PRs.
 - **Levels** — read from the repo's workflows, never configured: see [Levels](#levels). An `ownerCanSelfMerge` profile key is ignored; the owner's click is what authorizes `--admin` ([Deliver to a level](#deliver-to-a-level), step 8).
 - **Its own delivery skills** — a repo whose agent docs route PRs through its own delivery skills (an Open Mercato app that carries the `om-*` pipeline in `.ai/skills`) delivers through those. There, this skill may still take a change to `ready` when another skill calls it, but it never merges or promotes, and lists no moves: the merge belongs to that pipeline, so name it in the report instead.
+- **Shared delivery rules** — a step that says "follow `<om-skill>`'s `references/<file>`" reads that file from the first of these that holds it: `.ai/skills/<om-skill>/`, `.agents/skills/<om-skill>/`, `~/.claude/skills/<om-skill>/`, `~/.agents/skills/<om-skill>/`. The file is the rule; this skill adds only what follows `FSH:`. Resolve it when that step runs, not up front. Not found: stop at that step and report `blocked: om-skills not installed — npx skills add fullstackhouse/om-skills --skill <om-skill>`. Never improvise the rule from memory.
 - **QA gate** — `qaGate: true` and `labels.enabled: true` in the release target's `.ai/agentic.config.json` switch Phase 6c on: deliver labels the PR `needs-qa` or `skip-qa` and has the `om-auto-qa-pr` skill QA a change that needs it. See [references/qa.md](references/qa.md).
 - **Dev-server / port convention** — if the repo documents one (e.g. a worktree port rule), follow it whenever you need to start a service for a local test.
 - **Tracker + its status vocabulary** — from the `## Skill profile` (`tracker`). If the repo documents which states mean *in progress*, *in review* and *done*, this skill moves the task along with the PR (Phases 5b and 7b). If it documents a tracker but no vocabulary, don't guess at state names — report the task's current state in Phase 8 instead.
@@ -440,7 +441,7 @@ If a check genuinely fails, **fix it and keep going** — don't stop and hand ba
 2. Diagnose the root cause. Common buckets:
    - **Lint / typecheck / format** — a Phase 2 check that should have been caught locally. Run it locally now, fix, push. Then ask why Phase 2 missed it (skipped a package? formatted but didn't lint?) so it doesn't recur this run.
    - **Unit / integration tests** — reproduce locally with the exact same command CI ran, fix the underlying code or test, push.
-   - **e2e flake** — re-run the failed job once (`gh run rerun <run-id> --failed`). If it fails a second time on the same spec with the same fingerprint, it's not a flake — diagnose properly (a `flake-hunt` skill exists for this; invoke it if the failure looks genuinely race-y). Never paper over with retries/skip/timeout.
+   - **Suspected flake** — follow `om-auto-fix-pr`'s `references/fsh-flake-rerun.md`. FSH: when it proves not a flake and looks genuinely race-y, diagnose it with the `flake-hunt` skill.
    - **Migration / DB** — run the repo's migration check; if a manual migration is missing a snapshot/state update, fix per the repo's docs.
    - **Infra** — fix the config, re-run format + validate locally.
 3. Push the fix. CI restarts; loop back to monitoring.
@@ -450,7 +451,7 @@ If a check genuinely fails, **fix it and keep going** — don't stop and hand ba
 **A CI fix that changes shipped behaviour goes back through Phase 3.** Green checks are not a review: such a fix carries code no reviewer has read, on a `reviewed_oid` for the old HEAD, and Phase 7 will refuse it. Re-run **Phase 3's invocation verbatim** — `--base` and `--gate scoped` included; a bare `review-loop` picks up that skill's standalone defaults, which means the repo's whole check set (hard rule 3) and a base re-derived from config (wrong on a stacked run). It resumes its ledger rather than starting over, so the pass is cheap and dedupes against everything already raised. A test-only, snapshot or workflow fix that changes no shipped behaviour keeps the direct path.
 
 Hard stop conditions (escalate to user, don't keep grinding):
-- Same failure recurs after 3 fix attempts on the same job — your hypothesis is wrong; stop and ask.
+- A recurring failure — follow `om-auto-fix-pr`'s `references/fsh-recurring-ci-failure.md`. FSH: its stop is an ask to the owner listing each hypothesis tried and why it failed.
 - The fix would require changes outside this branch's scope (e.g. updating a shared package, infra credentials).
 - A test failure points at a real bug in code outside the diff (this branch surfaced it but didn't cause it) — unless an open PR already fixes it, or the base fails the same way and a PR is open for that: then go to [Blocked by another PR](#blocked-by-another-pr) instead of stopping.
 

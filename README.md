@@ -54,6 +54,9 @@ alongside these (plugin skills are namespaced, so they don't collide — see Ins
 
 ## Install
 
+`deliver` reads some of its rules from the om-skills collection (`fullstackhouse/om-skills`);
+install it alongside: `npx skills add fullstackhouse/om-skills --skill om-auto-fix-pr`.
+
 ### Local (personal scope) — for use right now on your machine
 
 Symlink the skills you want into `~/.claude/skills/`:
