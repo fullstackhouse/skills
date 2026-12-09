@@ -46,7 +46,7 @@ Go **straight to code** when a reviewer wouldn't want a design to react to: the 
 
 A spec that lives in the repo gets committed on the work branch, so it ships (and gets reviewed) with the implementation.
 
-**A screen comes before code, whichever depth you chose.** If the work adds or changes a screen and no approved atlas already covers it, run `fsh-internal:design-atlas` (or the repo's own design step) through stage 3, the clickable atlas, and get the owner's sign-off before writing code. That sign-off is the one wait this skill makes after Phase 1; link the atlas from the spec or PR.
+**A screen comes before code, whichever depth you chose.** If the work changes a screen's design (a new page, panel or dialog, a new or moved menu entry, or a changed layout, flow, fields or actions) and no approved atlas already covers it, run `fsh-internal:design-atlas` (or the repo's own design step) through stage 3, the clickable atlas, and get the owner's sign-off before writing code. That sign-off is the one wait this skill makes after Phase 1; link the atlas from the spec or PR. Fixes and polish within the existing design (a bug, spacing, an icon, copy) need no atlas.
 
 ### 3. Branch
 
