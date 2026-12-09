@@ -31,11 +31,16 @@ incident, the only postmortem work worth doing is noting timestamps and commands
 
 Repo-agnostic. From the consuming repo's `AGENTS.md` / `CLAUDE.md` (`## Skill profile`):
 
-- **Where incidents live** — an `incidents` knob; else an existing `docs/incidents/`,
-  `incidents/` or `postmortems/` dir; else `docs/incidents/` when the repo has a `docs/`;
-  else ask. If the dir has an index `README.md`, add a row; don't create one for a first file.
-- **House format** — if earlier postmortems exist, read the newest two and match their
-  shape and language. The template below is the default, not an override.
+- **Where incidents live** — an `incidents` knob; else wherever the repo already keeps
+  them: a dir (`docs/incidents/`, `incidents/`, `postmortems/`) or files by name
+  (`find . -path ./node_modules -prune -o -iname '*rca*' -o -iname '*postmortem*' -o -iname
+  '*incident*'`, e.g. `docs/rca-YYYY-MM-DD-*.md`) — follow that naming, never start a second
+  convention; else `docs/incidents/` when the repo has a `docs/`; else ask. If an index lists
+  them (a dir `README.md`, a docs index), add a row; don't create one for a first file.
+- **House format** — if earlier postmortems exist, read the newest two. The house wins on
+  file name, title, header fields and language; the template's sections (impact, root
+  cause, timeline, what went wrong, follow-ups) are required content either way — add any
+  that the house shape lacks rather than dropping them.
 - **Runbooks** — where the repo keeps operational how-tos (grep for "runbook", ops docs
   next to the infra code). The runbook fix usually belongs in the same PR.
 - **Tracker** — the usual knob, for follow-ups too big for this PR.
@@ -58,7 +63,8 @@ Missing evidence for a key moment (first failure, first human aware) is itself a
 ## 2. Establish the facts
 
 - **Impact** — who and what was affected (users, environments, PRs, teams), start and end,
-  duration in minutes, data lost or not (and why not). Name what was *not* affected when a
+  duration in minutes — one window per affected group when they differ (a node fails at
+  19:13, users notice at 20:26, service flaps until 23:21), data lost or not (and why not). Name what was *not* affected when a
   reader would wonder.
 - **Root cause** — the fault, the mechanism that made it an outage, and why existing checks
   missed it (e.g. "node reported Ready because its kubelet reaches the API over the public
@@ -93,9 +99,11 @@ Give each a state:
 
 - **Done in this PR** — cheap and certain (a runbook section, an agent-doc rule). Do it.
 - **Tracked** — a tracker item or spec, linked from the doc.
-- **Proposed** — needs the owner's call; raise it as one ask per item (when the session has
-  an asks tool) and link it, else list it in the PR body.
+- **Proposed** — needs someone's call; raise it as one ask per item when that someone is
+  the user and the session has an asks tool, else list it as "proposed (<who decides>)".
 - **Optional** — e.g. a provider support ticket; say what it would tell us.
+
+File the tracked items now, before writing, so the doc carries their IDs from the start.
 
 ## 5. Write the file
 
@@ -105,7 +113,8 @@ names the symptom and cause, not a person. Default shape:
 ```markdown
 # YYYY-MM-DD — <what users saw>: <the cause in plain words>
 
-**Impact:** <what was down/broken for whom>, from **HH:MM to HH:MM UTC (N min)**. <knock-on
+**Impact:** <what was down/broken for whom>, from **HH:MM to HH:MM UTC (N min)** <one such
+window per affected group when they differ>. <knock-on
 effects, counted>. <what was not affected>. <data loss: none / what, and why>.
 
 **Root cause:** <fault, mechanism, why checks missed it>. <proven / most likely, and what
@@ -135,10 +144,14 @@ IDs) — keep the engineering, drop the address.
 
 1. Branch, commit the postmortem plus any "done in this PR" follow-ups
    (`docs(<area>): postmortem for <what broke>`).
-2. Open the PR with the repo's delivery skill (`deliver` when installed); the PR body leads
-   with impact and root cause and lists the follow-ups and where each went.
-3. File the tracked and proposed follow-ups and link them back into the doc before merge.
-4. Report: the one-line impact, the root cause, the PR, and the follow-ups by state.
+2. Open the PR with the repo's delivery skill (`deliver` when installed; for a docs-only
+   PR, one review round is enough — a fresh reader catches facts that don't add up). The
+   PR body leads with impact and root cause and lists the follow-ups and where each went.
+3. **Earlier reports that were wrong** — if a diagnosis or impact already sent to
+   stakeholders turned out wrong, the postmortem is the corrected record: say in it what
+   changed and why, and draft a short correction for the original thread that links it.
+4. Report: the one-line impact, the root cause, the PR, the follow-ups by state, and the
+   correction draft if any.
 
-Never merge on your own; never post the postmortem to chat channels or external parties
-unless asked.
+Never merge on your own; never post the postmortem or a correction to chat channels or
+external parties unless asked — offer it as the next move.
