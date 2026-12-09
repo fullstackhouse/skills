@@ -33,8 +33,7 @@ Repo-agnostic. From the consuming repo's `AGENTS.md` / `CLAUDE.md` (`## Skill pr
 
 - **Where incidents live** — an `incidents` knob; else wherever the repo already keeps
   them: a dir (`docs/incidents/`, `incidents/`, `postmortems/`) or files by name
-  (`find . -path ./node_modules -prune -o -iname '*rca*' -o -iname '*postmortem*' -o -iname
-  '*incident*'`, e.g. `docs/rca-YYYY-MM-DD-*.md`) — follow that naming, never start a second
+  (`git ls-files | grep -iE 'rca|post-?mortem|incident'`, e.g. `docs/rca-YYYY-MM-DD-*.md`) — follow that naming, never start a second
   convention; else `docs/incidents/` when the repo has a `docs/`; else ask. If an index lists
   them (a dir `README.md`, a docs index), add a row; don't create one for a first file.
 - **House format** — if earlier postmortems exist, read the newest two. The house wins on
