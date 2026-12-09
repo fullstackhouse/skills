@@ -31,13 +31,18 @@ incident, the only postmortem work worth doing is noting timestamps and commands
 
 Repo-agnostic. From the consuming repo's `AGENTS.md` / `CLAUDE.md` (`## Skill profile`):
 
-- **Where incidents live** — an `incidents` knob; else wherever the repo already keeps
-  them: a dir (`docs/incidents/`, `incidents/`, `postmortems/`) or files by name
-  (`git ls-files | grep -iE 'rca|post-?mortem|incident'`, e.g. `docs/rca-YYYY-MM-DD-*.md`) — follow that naming, never start a second
-  convention; else `docs/incidents/` when the repo has a `docs/`; else ask. If an index lists
-  them (a dir `README.md`, a docs index), add a row; don't create one for a first file.
+- **Where incidents live** — an `incidents` knob; else an existing incidents dir
+  (`docs/incidents/`, `incidents/`, `postmortems/`); else `docs/incidents/` — a subdir of its
+  own, next to `docs/specs/` and the like — creating `docs/` if needed. File name:
+  `YYYY-MM-DD-<what-broke>.md`.
+  - **Loose incident docs elsewhere** (`git ls-files | grep -iE 'rca|post-?mortem|incident'`,
+    e.g. `docs/rca-YYYY-MM-DD-*.md`): gather them into the incidents dir in the same PR —
+    `git mv` to the dir's naming, fix every link to them (`grep -rn` the old names), move
+    their index rows.
+  - Index: if a `README.md` in the dir or a docs index lists incidents, add a row; don't
+    create one for a first file.
 - **House format** — if earlier postmortems exist, read the newest two. The house wins on
-  file name, title, header fields and language; the template's sections (impact, root
+  title, header fields and language; the template's sections (impact, root
   cause, timeline, what went wrong, follow-ups) are required content either way — add any
   that the house shape lacks rather than dropping them.
 - **Runbooks** — where the repo keeps operational how-tos (grep for "runbook", ops docs
