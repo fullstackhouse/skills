@@ -26,7 +26,7 @@ Decide from `git diff "$BASE_REF"...HEAD`, files and hunks. This follows `om-aut
 
 Labels already on the PR win. A human QA verdict (`qa-approved`, `qa-failed`) means change no QA label at all: don't re-add `needs-qa` after one. `needs-qa` or the config's `qaGateLabel` mean it needs QA: never add `skip-qa` next to them, and never remove them. A `skip-qa` on a PR that now needs QA is swapped for `needs-qa`.
 
-- **Needs QA:** `gh pr edit <N> --add-label needs-qa` (and `--remove-label skip-qa` if present). If the PR carries none of the config's `labels.pipeline` labels, add `review` too: a ready om pipeline PR sits in that state, and `om-auto-qa-pr`'s review-first gate reads it as reviewed, so QA doesn't run a second review of what Phase 3 reviewed.
+- **Needs QA:** `gh pr edit <N> --add-label needs-qa` (and `--remove-label skip-qa` if present).
 - **No QA:** add `skip-qa`, and when you add it, comment once: `⏭️ skip-qa: <one-line reason>` (e.g. "docs and CI config only").
 
 ## 2. Run QA
@@ -49,8 +49,17 @@ git worktree add --detach "$QAWT" HEAD
 #   git worktree remove --force "$QAWT"; rm -rf "$QAOUT"
 ```
 
+**Put Phase 3's review on the record.** `om-auto-qa-pr` reviews a PR it can't see a review on before it QAs it. A label doesn't count, but a COMMENTED verdict on the current head by the PR's author does (GitHub refuses approve and request-changes from the author). Post one only when Phase 3's review is clean on this change: `review-loop`'s `state.json` has `sources.local.exit: converged` at a `reviewed_oid` with HEAD's patch-id and no blocker or major in `open[]`, or the inline fallback's one round left nothing actionable open and read HEAD. A review that ended `budget-exhausted` or left a blocker open gets no verdict. Also require all of these: the PR's `headRefOid` is HEAD, the PR's author is you (`gh api user --jq .login`), and you have no such review on this head yet:
+
+```bash
+gh api "repos/$SLUG/pulls/<N>/reviews" -X POST -f event=COMMENT -f commit_id="$(git rev-parse HEAD)" \
+  -f body=$'## Verdict\n\n✅ approve\n\nLocal review by deliver (<review-loop, converged | inline fallback, one round>) at <short sha>; findings and handed-up items are in the PR body.'
+```
+
+Under those conditions the verdict is `✅ approve`. Otherwise (`--review-rounds 0`, an unclean review, someone else's PR) post nothing; QA then runs in PR mode only on another review signal below, else in local mode.
+
 Pick the mode:
-- **PR mode** (`om-auto-qa-pr <N>`) when all hold: the repo has a tracker descriptor (`.ai/trackers/<tracker>.md`), the Phase 2b gate did not fire, and the PR carries `review` or `changes-requested`. It posts the evidence itself, and QAs the PR's deployed preview where the repo configures one. That label matters: without it (or a reviewer's verdict) its review-first gate runs `om-auto-review-pr`, which autofixes and pushes to a PR its own user authored.
+- **PR mode** (`om-auto-qa-pr <N>`) when all hold: the repo has a tracker descriptor (`.ai/trackers/<tracker>.md`), the Phase 2b gate did not fire, and the PR already counts as reviewed: your verdict above is on HEAD, `reviewDecision` holds a verdict, or it carries `changes-requested`, `merge-queue` or `qa`. `review` alone does not count. PR mode posts the evidence itself and QAs the PR's deployed preview where the repo configures one. Without a review signal its review-first gate would run `om-auto-review-pr` on the PR first.
 - **Local mode** (`om-auto-qa-pr --base origin/<baseRefName>`, no PR number) otherwise. It boots the app from `$QAWT`, posts nothing, and leaves `report.md` and screenshots in `$QAOUT`. You always post the evidence yourself: `report.md` as the comment, in the automated format above, with the screenshots attached through the tracker descriptor's **attach-image-evidence** when it has one and local image links dropped otherwise. When the Phase 2b gate fired, first scan `report.md` with its `$TERMS` and look at every screenshot: client data in either stays unpublished.
 
 Hand the run to a subagent on the host's mid-tier model (in Claude Code: `model: "sonnet"`), so the screenshots stay out of this context:

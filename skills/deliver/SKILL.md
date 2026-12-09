@@ -469,6 +469,8 @@ gh api "repos/$SLUG/pulls/<N>/comments" --paginate
 
 **Read the review body as well as the inline comments.** A bot review folds findings into a `<details>` "Suppressed comments" block, and a body reading "Comments generated: 0" routinely sits above three to five of them — so the two API calls above are not the whole round. This matters most on exactly the path that skips the rest of this phase: plenty of repos have a bot reviewing automatically on open, with no request from anyone, so a `deliver` run that never sets `reviewer` still finds a review waiting here. Reading only the inline comments calls such a review clean and merges over it.
 
+**Skip only the verdict Phase 6c posts**: a COMMENTED review by you whose body is `## Verdict`, then `✅ approve`, then a line starting `Local review by deliver`. Any other `## Verdict` review is feedback, yours included: other tooling posts `❌ request changes` reviews from the same login.
+
 **The verdict header is not a finding either.** 🟡 counts unresolved threads, so a PR whose fixes are all pushed stays yellow; 🔵 on a broad change means a human should read it, and no code fix turns it green. Judge by the findings.
 
 Someone who took the time to comment gets an answer, and an unresolved actionable thread blocks the merge regardless of who left it or whether anyone requested them. Run each finding through the same discipline Phase 3's loop uses — verify it before touching code, fix what holds, reply on the thread, resolve it; reply with the reason and resolve when it doesn't hold; leave it open and hand it up when it's a judgement call. This runs on every invocation, including the ones where the rest of this phase is skipped.
