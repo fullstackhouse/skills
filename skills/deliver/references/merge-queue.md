@@ -14,6 +14,7 @@ done
 gh api "repos/$SLUG/rules/branches/<baseRefName>" --jq '[.[] | select(.type == "merge_queue")] | length'
 ```
 
+- **`enqueue` role:** set in [labels.md](labels.md)'s roles, it is the queue's trigger label: a queue runs, and Enqueue adds that label without reading the Mergify config. Wait as `github` when the ruleset count is above 0, else as `mergify`.
 - **Mergify:** the first file found (Mergify reads only that one, and only from the default branch) has `queue_rules`, or `extends:` a config that has. A Mergify config without queue rules is not a queue.
 - **GitHub's merge queue:** the ruleset count is above 0.
 - **Neither:** no queue; step 8 merges as it says.
@@ -24,6 +25,8 @@ Only after steps 1–7 pass on `<sha>`: the queue adds a test on the latest base
 
 **Already queued** (the enqueue label is on, Mergify's `queued` label or "Mergify Merge Queue" check says so, or GitHub's `isInMergeQueue` is true): skip to [Wait](#wait). A re-run resumes there.
 
+**The `enqueue` role is set:** `<X>` is that label; add it as below, whichever queue runs.
+
 **Mergify.** The enqueue trigger comes from the config, never a guess. First hit:
 1. `merge_protections_settings.auto_merge_conditions` holds `label = <X>` (or `label=<X>`, or inside an `or:`);
 2. a `pull_request_rules` entry with a `queue` action whose `conditions` hold `label = <X>`;
@@ -32,11 +35,11 @@ Only after steps 1–7 pass on `<sha>`: the queue adds a test on the latest base
 Other conditions beside the label must hold too; Mergify's check run names any that don't. Remove a `dequeued` label left by an earlier attempt (`merge_queue.dequeued_label`, default `dequeued`), then:
 
 ```bash
-gh pr edit <N> --add-label <X>                    # 1 or 2; e.g. auto_merge_conditions: [label = queue] → --add-label queue
-gh pr comment <N> --body "@mergifyio queue"       # 3
+"${CLAUDE_SKILL_DIR}/scripts/add-label.sh" "$SLUG" <N> <X>   # role or 1–2; e.g. auto_merge_conditions: [label = queue] → queue
+gh pr comment <N> --body "@mergifyio queue"                    # 3
 ```
 
-A label the repo doesn't have is `blocked: enqueue label <X> missing`, not a label to create.
+`missing <X>` (the repo has no such label) is `blocked: enqueue label <X> missing`, not a label to create.
 
 **GitHub.** `gh pr merge <N> --match-head-commit <sha>`: no strategy flag (the queue's own method applies) and no `--admin`. It queues the PR, or turns on auto-merge until required checks pass.
 
