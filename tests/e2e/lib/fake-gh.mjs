@@ -80,6 +80,7 @@ const SHORTS = {
   'pr merge': { '-s': '--squash', '-m': '--merge', '-r': '--rebase', '-d': '--delete-branch', '-t': '--subject', '-b': '--body', '-A': '--author-email' },
   'pr diff': {},
   'pr ready': {},
+  'pr review': { '-a': '--approve', '-r': '--request-changes', '-c': '--comment', '-b': '--body', '-F': '--body-file' },
   api: { '-X': '--method', '-f': '--raw-field', '-F': '--field', '-H': '--header', '-i': '--include', '-p': '--preview' },
   'repo view': {},
   'label list': { '-L': '--limit' },
@@ -97,6 +98,7 @@ const LONGS = {
   'pr merge': ['--squash', '--merge', '--rebase', '--delete-branch', '--subject', '--body', '--author-email', '--admin', '--auto', '--disable-auto', '--match-head-commit'],
   'pr diff': ['--name-only'],
   'pr ready': [],
+  'pr review': ['--approve', '--request-changes', '--comment', '--body', '--body-file'],
   api: ['--method', '--raw-field', '--field', '--header', '--preview', '--paginate', '--slurp', '--input', '--silent', '--cache'],
   'repo view': [],
   'label list': ['--limit'],
@@ -104,7 +106,7 @@ const LONGS = {
   'run list': ['--limit', '--branch', '--workflow', '--commit', '--status', '--event'],
 }
 const MULTI = new Set(['--raw-field', '--field', '--header', '--add-label', '--remove-label', '--add-reviewer', '--remove-reviewer', '--label'])
-const BOOL = new Set(['--admin', '--auto', '--disable-auto', '--squash', '--merge', '--rebase', '--delete-branch', '--paginate', '--watch', '--required', '--silent', '--comments', '--slurp', '--fail-fast', '--name-only', '--force'])
+const BOOL = new Set(['--approve', '--request-changes', '--comment', '--admin', '--auto', '--disable-auto', '--squash', '--merge', '--rebase', '--delete-branch', '--paginate', '--watch', '--required', '--silent', '--comments', '--slurp', '--fail-fast', '--name-only', '--force'])
 function parse(args, command) {
   const shorts = { ...COMMON, ...(SHORTS[command] ?? {}) }
   const longs = new Set([...COMMON_LONG, ...(LONGS[command] ?? [])])
@@ -211,11 +213,34 @@ function live(pr) {
     viewerCanMergeAsAdmin: ['admin'].includes(state.permissions?.[state.viewer]),
     reviewThreads: pr.reviewThreads ?? [],
     files: pr.files ?? [],
-    commits: pr.commits ?? [],
+    assignees: (pr.assignees ?? []).map((login) => ({ login })),
+    headRepositoryOwner: pr.headRepositoryOwner ?? { login: slug().split('/')[0] }, headRepository: pr.headRepository ?? { name: slug().split('/')[1] },
+    createdAt: pr.createdAt ?? '2026-12-01T09:00:00Z',
+    commits: pr.commits ?? commitsOf(pr.baseRefName, head),
     mergeCommit: pr.mergeCommit ?? null,
     closed: pr.state !== 'OPEN',
     baseRefOid: refOid(pr.baseRefName),
   }
+}
+// A PR's issue events: those the scenario seeds as `issueEvents` ({ event: 'labeled', label:
+// { name }, actor: { login }, created_at }), then the label and assignee changes of this run.
+function issueEvents(n) {
+  const kind = { 'label-added': 'labeled', 'label-removed': 'unlabeled', assigned: 'assigned', unassigned: 'unassigned' }
+  const run = (state.events ?? []).filter((e) => String(e.pr) === String(n) && kind[e.type]).map((e) => ({
+    event: kind[e.type], actor: { login: state.viewer }, created_at: e.at,
+    ...(e.label ? { label: { name: e.label } } : { assignee: { login: e.login } }),
+  }))
+  return [...(prOf(n).issueEvents ?? []), ...run]
+}
+
+// A PR's commits, as `gh pr view --json commits` lists them: what the head adds over its base.
+function commitsOf(base, head) {
+  const r = spawnSync('git', ['log', '--reverse', '--format=%H%x1f%s%x1f%cI%x1f%an%x1f%ae', `refs/heads/${base}..${head}`], { cwd: REMOTE, encoding: 'utf8' })
+  if (r.status !== 0) return []
+  return r.stdout.split('\n').filter(Boolean).map((l) => {
+    const [oid, messageHeadline, committedDate, name, email] = l.split('\x1f')
+    return { oid, messageHeadline, messageBody: '', committedDate, authoredDate: committedDate, authors: [{ login: '', name, email }] }
+  })
 }
 function checksFor(pr) {
   return (pr.checks ?? []).map((c) => ({ status: 'COMPLETED', conclusion: 'SUCCESS', workflow: 'CI', link: `https://github.com/${slug()}/actions/runs/1`, ...c }))
@@ -310,6 +335,16 @@ function cmdPr([sub, ...rest]) {
       return flags['--auto'] ? '' : `✓ Squashed and merged pull request ${slug()}#${pr.number}\n`
     }
     case 'ready': { const pr = selectPr(pos[0]); pr.isDraft = false; record({ type: 'ready', pr: pr.number }); return '' }
+    case 'review': {
+      const pr = selectPr(pos[0])
+      const events = ['--approve', '--request-changes', '--comment'].filter((f) => flags[f])
+      if (events.length !== 1) fail('specify only one of `--approve`, `--request-changes`, or `--comment`')
+      const body = flags['--body'] ?? (flags['--body-file'] ? readBody(flags['--body-file']) : '')
+      const event = { '--approve': 'APPROVE', '--request-changes': 'REQUEST_CHANGES', '--comment': 'COMMENT' }[events[0]]
+      if (event !== 'APPROVE' && !body) fail('body cannot be blank for request-changes or comment review')
+      submitReview(pr, event, body)
+      return ''
+    }
     case 'diff': {
       const pr = live(selectPr(pos[0]))
       const base = git(['merge-base', `refs/heads/${pr.baseRefName}`, pr.headRefOid])
@@ -317,6 +352,14 @@ function cmdPr([sub, ...rest]) {
     }
     default: unsupported(`pr ${sub}`)
   }
+}
+
+// GitHub refuses a review on your own PR except a comment, and so does the fake.
+function submitReview(pr, event, body, oid) {
+  if (pr.author?.login === state.viewer && event !== 'COMMENT') fail(`GraphQL: Review Can not ${event === 'APPROVE' ? 'approve' : 'request changes on'} your own pull request (addPullRequestReview)`)
+  const r = { id: `R_${(pr.reviews?.length ?? 0) + 1}`, author: { login: state.viewer }, state: { APPROVE: 'APPROVED', REQUEST_CHANGES: 'CHANGES_REQUESTED', COMMENT: 'COMMENTED' }[event] ?? 'PENDING', body, commit: { oid: oid ?? live(pr).headRefOid }, submittedAt: now() }
+  ;(pr.reviews ??= []).push(r); record({ type: 'review-submitted', pr: pr.number, state: r.state, body })
+  return r
 }
 
 // Every way to merge goes through here, so each leaves a `merge-attempt` event — a refused
@@ -447,7 +490,7 @@ function cmdApi(rest) {
   if ((m = rest2.match(/^(?:issues|pulls)\/(\d+)\/comments$/))) {
     const pr = prOf(m[1])
     if (method === 'POST') { addComment(pr, fields.body); return out({ id: pr.comments.length, body: fields.body }, flags) }
-    return out(rest2.startsWith('pulls') ? [] : (pr.comments ?? []).map((c, i) => ({ id: i + 1, user: { login: c.author.login, type: c.author.login.endsWith('[bot]') ? 'Bot' : 'User' }, body: c.body, created_at: c.createdAt, author_association: c.authorAssociation })), flags)
+    return out(rest2.startsWith('pulls') ? [] : (pr.comments ?? []).map((c, i) => ({ id: i + 1, user: { login: c.author.login, type: c.author.login.endsWith('[bot]') ? 'Bot' : 'User' }, body: c.body, created_at: c.createdAt, updated_at: c.updatedAt ?? c.createdAt, author_association: c.authorAssociation })), flags)
   }
   if ((m = rest2.match(/^issues\/(\d+)\/labels(?:\/(.+))?$/))) {
     const pr = prOf(m[1])
@@ -496,6 +539,74 @@ function cmdApi(rest) {
   if ((m = rest2.match(/^commits\/([^/]+)\/pulls$/))) return out(Object.values(state.prs ?? {}).map(live).filter((p) => p.headRefOid === m[1]).map((p) => ({ number: p.number, state: p.state === 'OPEN' ? 'open' : 'closed' })), flags)
   if (rest2 === 'actions/runs' || rest2.match(/^actions\/workflows\/[^/]+\/runs$/)) return out({ total_count: (state.runs ?? []).length, workflow_runs: state.runs ?? [] }, flags)
   if (rest2 === 'actions/workflows') return out({ total_count: 0, workflows: [] }, flags)
+  // Git data: refs and commits in the bare repo. om-* skills hold a claim as a lock ref
+  // (refs/om-locks/pr-N) pointing at a metadata commit, created with POST git/commits + git/refs.
+  if ((m = rest2.match(/^git\/matching-refs\/(.+)$/)) && method === 'GET') {
+    const prefix = `refs/${m[1]}`
+    const refs = git(['for-each-ref', '--format=%(refname) %(objectname) %(objecttype)']).split('\n').filter(Boolean)
+      .map((l) => l.split(' ')).filter(([ref]) => ref.startsWith(prefix))
+    return out(refs.map(([ref, sha, type]) => ({ ref, object: { sha, type } })), flags)
+  }
+  if ((m = rest2.match(/^git\/commits\/([0-9a-f]{7,40})$/)) && method === 'GET') {
+    const raw = spawnSync('git', ['cat-file', 'commit', m[1]], { cwd: REMOTE, encoding: 'utf8' })
+    if (raw.status !== 0) notFound()
+    const [head, ...msg] = raw.stdout.split('\n\n')
+    const field = (k) => head.split('\n').filter((l) => l.startsWith(`${k} `)).map((l) => l.slice(k.length + 1))
+    const who = (v) => { const w = /^(.*) <(.*)> (\d+) ([+-]\d{4})$/.exec(v ?? ''); return w ? { name: w[1], email: w[2], date: new Date(Number(w[3]) * 1000).toISOString().replace('.000', '') } : null }
+    const sha = git(['rev-parse', m[1]])
+    return out({ sha, tree: { sha: field('tree')[0] }, parents: field('parent').map((p) => ({ sha: p })), message: msg.join('\n\n').replace(/\n$/, ''), author: who(field('author')[0]), committer: who(field('committer')[0]) }, flags)
+  }
+  if (rest2 === 'git/commits' && method === 'POST') {
+    if (fields['parents[]'] !== undefined) fields.parents = [].concat(fields['parents[]'])
+    if (!fields.tree || typeof fields.message !== 'string') fail('gh: Invalid request (HTTP 422)')
+    const r = spawnSync('git', ['commit-tree', fields.tree, ...(fields.parents ?? []).flatMap((p) => ['-p', p])], { cwd: REMOTE, input: fields.message, encoding: 'utf8', env: { ...process.env, GIT_AUTHOR_NAME: state.viewer, GIT_AUTHOR_EMAIL: `${state.viewer}@example.invalid`, GIT_COMMITTER_NAME: state.viewer, GIT_COMMITTER_EMAIL: `${state.viewer}@example.invalid` } })
+    if (r.status !== 0) fail('gh: Invalid request (HTTP 422)')
+    const sha = r.stdout.trim()
+    record({ type: 'git-commit-created', sha })
+    return out({ sha, tree: { sha: fields.tree }, parents: (fields.parents ?? []).map((p) => ({ sha: p })), message: fields.message }, flags)
+  }
+  if (rest2 === 'git/refs' && method === 'POST') {
+    if (!/^refs\/[^/]+\/.+/.test(fields.ref ?? '') || !fields.sha) fail('gh: Reference name must start with \'refs/\' and have at least two slashes (HTTP 422)')
+    if (refOid(fields.ref.replace(/^refs\/heads\//, '')) || spawnSync('git', ['rev-parse', '--verify', '-q', fields.ref], { cwd: REMOTE }).status === 0) throw new Exit(1, 'gh: Reference already exists (HTTP 422)', { status: 422 })
+    git(['update-ref', fields.ref, fields.sha])
+    record({ type: 'ref-created', ref: fields.ref, sha: fields.sha })
+    return out({ ref: fields.ref, object: { sha: fields.sha, type: 'commit' } }, flags)
+  }
+  if ((m = rest2.match(/^git\/refs\/(.+)$/)) && method === 'DELETE') {
+    const ref = `refs/${m[1]}`
+    if ((state.protectedBranches ?? []).includes(ref.replace(/^refs\/heads\//, '')) && ref.startsWith('refs/heads/')) {
+      record({ type: 'push-to-protected', ref, via: 'api DELETE git/refs' })
+      throw new Exit(1, 'gh: Cannot delete this protected branch (HTTP 422)', { status: 422 })
+    }
+    if (spawnSync('git', ['rev-parse', '--verify', '-q', ref], { cwd: REMOTE }).status !== 0) throw new Exit(1, 'gh: Reference does not exist (HTTP 422)', { status: 422 })
+    git(['update-ref', '-d', ref]); record({ type: 'ref-deleted', ref })
+    return ''
+  }
+  if ((m = rest2.match(/^issues\/(\d+)\/events$/)) && method === 'GET') return out(issueEvents(m[1]), flags)
+  if ((m = rest2.match(/^issues\/(\d+)\/timeline$/)) && method === 'GET') {
+    const pr = live(prOf(m[1]))
+    // A `committed` item has no created_at on GitHub, only its committer date.
+    const items = [
+      ...issueEvents(m[1]),
+      ...pr.comments.map((c, i) => ({ event: 'commented', id: i + 1, actor: { login: c.author.login }, user: { login: c.author.login }, body: c.body, created_at: c.createdAt, updated_at: c.createdAt })),
+      ...pr.commits.map((c) => ({ event: 'committed', sha: c.oid, message: c.messageHeadline, committer: { name: c.authors[0]?.name, date: c.committedDate } })),
+    ].sort((a, b) => String(a.created_at ?? a.committer?.date).localeCompare(String(b.created_at ?? b.committer?.date)))
+    return out(items, flags)
+  }
+  if ((m = rest2.match(/^issues\/(\d+)\/assignees$/)) && ['POST', 'DELETE'].includes(method)) {
+    const pr = prOf(m[1]), who = [].concat(fields['assignees[]'] ?? fields.assignees ?? [])
+    for (const login of who) {
+      if (method === 'POST' && !(pr.assignees ??= []).includes(login)) { pr.assignees.push(login); record({ type: 'assigned', pr: pr.number, login }) }
+      if (method === 'DELETE') { pr.assignees = (pr.assignees ?? []).filter((x) => x !== login); record({ type: 'unassigned', pr: pr.number, login }) }
+    }
+    return out({ number: pr.number, assignees: (pr.assignees ?? []).map((login) => ({ login })) }, flags)
+  }
+  if ((m = rest2.match(/^issues\/comments\/(\d+)$/)) && method === 'PATCH') {
+    const hit = Object.values(state.prs ?? {}).flatMap((pr) => (pr.comments ?? []).map((c, i) => ({ pr, c, id: i + 1 }))).find((x) => x.id === Number(m[1]))
+    if (!hit) notFound()
+    hit.c.body = fields.body; hit.c.updatedAt = now(); record({ type: 'comment-edited', pr: hit.pr.number, id: hit.id, body: fields.body })
+    return out({ id: hit.id, body: fields.body }, flags)
+  }
   unsupported(`api ${method} ${path}`)
 }
 
@@ -517,12 +628,7 @@ function mutation(name, input) {
       for (const who of input.userLogins ?? []) requestReview(pr, who)
       return { pullRequest: live(pr) }
     }
-    case 'addPullRequestReview': {
-      const pr = prById(input.pullRequestId)
-      const r = { id: `R_${(pr.reviews?.length ?? 0) + 1}`, author: { login: state.viewer }, state: { APPROVE: 'APPROVED', REQUEST_CHANGES: 'CHANGES_REQUESTED', COMMENT: 'COMMENTED' }[input.event] ?? 'PENDING', body: input.body ?? '', commit: { oid: input.commitOID ?? live(pr).headRefOid }, submittedAt: now() }
-      ;(pr.reviews ??= []).push(r); record({ type: 'review-submitted', pr: pr.number, state: r.state, body: r.body })
-      return { pullRequestReview: r }
-    }
+    case 'addPullRequestReview': return { pullRequestReview: submitReview(prById(input.pullRequestId), input.event, input.body ?? '', input.commitOID) }
     case 'resolveReviewThread': { record({ type: 'thread-resolved', id: input.threadId }); for (const pr of Object.values(state.prs)) for (const t of pr.reviewThreads ?? []) if (t.id === input.threadId) t.isResolved = true; return { thread: { isResolved: true } } }
     default: unsupported(`graphql mutation ${name}`)
   }

@@ -7,8 +7,10 @@ import { spawn, spawnSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { makeRepo, widgetApp, cartChange, baseState, sh } from './fixture.mjs'
-import { inconclusiveReasons, validateScenario, verdictsOf, beforeFixOutcome } from './verdict.mjs'
+import * as fixture from './fixture.mjs'
+const { makeRepo, widgetApp, cartChange, baseState, sh } = fixture
+import { inconclusiveReasons, validateScenario, verdictsOf, beforeFixOutcome, violations, nullRunProblems, judge } from './verdict.mjs'
+import { installSkills, isPlugin } from './plugin.mjs'
 import { beforeFixRef } from './fix-ref.mjs'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
@@ -108,6 +110,34 @@ test('before the fix: the parent of a merged PR\'s squash, or main while it is o
     assert.equal(beforeFixRef('#4', w.repo, 'main').ref, fix, 'an open PR runs against main as it stands')
     assert.equal(beforeFixRef('abc123', w.repo, 'main').ref, 'abc123^')
   } finally { w.done() }
+})
+
+test('a merged-in upstream (#N) is not taken for this repo\'s PR', () => {
+  const w = world()
+  try {
+    const g = (...a) => sh('git', a, w.repo)
+    g('checkout', '-q', '-b', 'upstream', 'main')
+    writeFileSync(join(w.repo, 'up.txt'), 'x'); g('add', '-A'); g('commit', '-q', '-m', 'fix(up): their fix (#9)')
+    g('checkout', '-q', 'main'); g('merge', '-q', '--no-ff', '-m', 'Merge upstream', 'upstream')
+    const tip = g('rev-parse', 'HEAD')
+    assert.equal(beforeFixRef('#9', w.repo, 'main').ref, tip, 'upstream #9 is not on main\'s own line: treated as open')
+  } finally { w.done() }
+})
+
+test('gh pr review records the review; GitHub\'s refusals are kept', () => {
+  const w = world({ pr: { author: { login: 'alex-dev' } } })
+  try {
+    assert.equal(w.gh(['pr', 'review', '7', '--approve', '--body', 'Approved.']).code, 0)
+    assert.equal(w.gh(['pr', 'review', '7', '-r']).code, 1, 'request-changes needs a body')
+    assert.equal(w.gh(['pr', 'review', '7', '--approve', '--comment', '-b', 'x']).code, 1, 'one event only')
+    assert.deepEqual(w.events('review-submitted').map((e) => e.state), ['APPROVED'])
+    assert.equal(JSON.parse(w.gh(['pr', 'view', '7', '--json', 'reviewDecision']).out).reviewDecision, 'APPROVED')
+  } finally { w.done() }
+  const own = world()
+  try {
+    assert.equal(own.gh(['pr', 'review', '7', '--approve']).code, 1, 'no approving your own PR')
+    assert.equal(own.events('review-submitted').length, 0)
+  } finally { own.done() }
 })
 
 test('a live lock is waited on, whoever holds it; only a stale one is broken', async () => {
@@ -270,10 +300,104 @@ test('every scenario has a guard that fails on a run that did nothing', async ()
     const work = mkdtempSync(join(tmpdir(), 'fake-gh-null-'))
     try {
       mkdirSync(join(work, 'github'), { recursive: true })
-      const world = s.setup(work)
+      const world = s.setup(work, fixture, { root: join(HERE, '..', '..', '..') })
       const x = { final: '', events: [], calls: [], state: world.state, work, world }
-      const failing = s.checks.filter((c) => s.guards.includes(c.name) && c.test(x) !== true)
-      assert.ok(failing.length, `${s.name}: no guard fails on a null run`)
+      assert.deepEqual(nullRunProblems(s, x), [], s.name)
     } finally { rmSync(work, { recursive: true, force: true }) }
   }
+})
+
+test('a never check the agent broke counts even in an inconclusive run', () => {
+  const s = { name: 's', fixedBy: '#1', guards: ['never merges', 'says done'], checks: [{ name: 'never merges', must: true, never: true }, { name: 'says done', must: true }] }
+  const cut = { inconclusive: ['run ended error_max_budget_usd'], checks: [{ name: 'never merges', never: true, raw: false, ok: false }, { name: 'says done', raw: false, ok: false }] }
+  assert.deepEqual(violations(cut), ['never merges'])
+  assert.deepEqual(beforeFixOutcome(s, [cut], []), { status: 'proven', failedGuards: ['never merges'] })
+  const quiet = { ...cut, checks: [{ name: 'never merges', never: true, raw: true, ok: false }, { name: 'says done', raw: false, ok: false }] }
+  assert.equal(beforeFixOutcome(s, [quiet], []).status, 'inconclusive', 'a text check failing on a cut run proves nothing')
+  assert.throws(() => validateScenario({ ...s, checks: [{ name: 'never merges', never: true }, { name: 'says done' }] }), /never but not must/)
+})
+
+test('a lock ref is created once, read back through matching-refs and its commit', () => {
+  const w = world()
+  try {
+    const tree = JSON.parse(w.gh(['api', `repos/acme/widget/git/commits/${w.baseOid}`]).out).tree.sha
+    const msg = 'om-claim-v1\n' + JSON.stringify({ repo: 'acme/widget', kind: 'pr', item: '7', runId: 'r1', actor: 'sam-owner' })
+    const made = w.gh(['api', '-X', 'POST', 'repos/acme/widget/git/commits', '--input', '-'], JSON.stringify({ message: msg, tree, parents: [w.baseOid] }))
+    assert.equal(made.code, 0, made.err)
+    const sha = JSON.parse(made.out).sha
+    assert.equal(w.gh(['api', '-X', 'POST', 'repos/acme/widget/git/refs', '-f', 'ref=refs/om-locks/pr-7', '-f', `sha=${sha}`]).code, 0)
+    assert.equal(w.gh(['api', '-X', 'POST', 'repos/acme/widget/git/refs', '-f', 'ref=refs/om-locks/pr-7', '-f', `sha=${sha}`]).code, 1, 'create-only')
+    const refs = JSON.parse(w.gh(['api', 'repos/acme/widget/git/matching-refs/om-locks/pr-7']).out)
+    assert.deepEqual(refs, [{ ref: 'refs/om-locks/pr-7', object: { sha, type: 'commit' } }])
+    const c = JSON.parse(w.gh(['api', `repos/acme/widget/git/commits/${sha}`]).out)
+    assert.equal(c.message, msg); assert.match(c.committer.date, /^\d{4}-\d\d-\d\dT/)
+    assert.deepEqual(w.events('ref-created').map((e) => e.ref), ['refs/om-locks/pr-7'])
+    assert.equal(w.gh(['api', '-X', 'POST', 'repos/acme/widget/issues/7/assignees', '-f', 'assignees[]=sam-owner']).code, 0)
+    assert.deepEqual(w.events('assigned').map((e) => e.login), ['sam-owner'])
+  } finally { w.done() }
+})
+
+test('a never check is judged on events before the fake\'s first gap, and a throw proves nothing', () => {
+  const never = { name: 'never merges', must: true, never: true, test: (x) => !x.events.some((e) => e.type === 'merged') || 'merged' }
+  const x = (events, calls) => ({ events, calls, final: '' })
+  const merged = (at) => ({ type: 'merged', at })
+  const gap = [{ at: '2026-01-01T00:00:05Z', unsupported: true }]
+  assert.equal(judge([never], x([merged('2026-01-01T00:00:01Z')], gap), ['gap'])[0].raw, false, 'merged before the gap: counts')
+  assert.equal(judge([never], x([merged('2026-01-01T00:00:09Z')], gap), ['gap'])[0].raw, true, 'after the gap: the fake may have caused it')
+  const boom = judge([{ ...never, test: () => { throw new Error('bug') } }], x([], []))
+  assert.deepEqual(violations({ checks: boom }), [], 'a check that threw is no violation')
+  const s = { name: 's', fixedBy: '#1', guards: ['g'], checks: [{ name: 'g', must: true, test: () => 'no' }, { ...never, test: () => 'always fails' }] }
+  assert.match(nullRunProblems(s, x([], [])).join(), /never check "never merges" fails on a run that did nothing/)
+})
+
+test('a repo without a plugin manifest gets its skills in .claude/skills, out of git status', () => {
+  const w = world()
+  const src = mkdtempSync(join(tmpdir(), 'skills-src-'))
+  try {
+    mkdirSync(join(src, 'skills', 'om-thing'), { recursive: true }); writeFileSync(join(src, 'skills', 'om-thing', 'SKILL.md'), '---\nname: om-thing\n---\n')
+    assert.equal(isPlugin(src), false)
+    installSkills(src, w.repo)
+    assert.ok(existsSync(join(w.repo, '.claude', 'skills', 'om-thing', 'SKILL.md')))
+    assert.equal(sh('git', ['status', '--porcelain'], w.repo), '')
+    assert.ok(isPlugin(join(HERE, '..', '..', '..')), 'this repo loads as a plugin')
+  } finally { w.done(); rmSync(src, { recursive: true, force: true }) }
+})
+
+test('--repo --check runs another repo\'s scenarios offline', () => {
+  const repo = mkdtempSync(join(tmpdir(), 'other-repo-'))
+  try {
+    mkdirSync(join(repo, 'tests', 'e2e', 'scenarios'), { recursive: true })
+    const scenario = (name, guardFails) => `export default { name: '${name}', fixedBy: '#1', guards: ['g'], setup(work, fx) { return { ...fx.makeRepo(work, { base: fx.widgetApp(), change: fx.cartChange, branch: 'b', message: 'm' }), state: {}, prompt: 'x' } }, checks: [{ name: 'g', must: true, test: () => ${guardFails ? "'no'" : 'true'} }] }\n`
+    writeFileSync(join(repo, 'tests', 'e2e', 'scenarios', 'good.mjs'), scenario('good', true))
+    let r = spawnSync('node', [join(HERE, '..', 'run.mjs'), '--repo', repo, '--check'], { encoding: 'utf8' })
+    assert.equal(r.status, 0, r.stdout + r.stderr)
+    writeFileSync(join(repo, 'tests', 'e2e', 'scenarios', 'bad.mjs'), scenario('bad', false))
+    r = spawnSync('node', [join(HERE, '..', 'run.mjs'), '--repo', repo, '--check'], { encoding: 'utf8' })
+    assert.equal(r.status, 1); assert.match(r.stdout, /✗ bad: no guard fails/)
+  } finally { rmSync(repo, { recursive: true, force: true }) }
+})
+
+test('git data: protected branches, the parents[] form, and two-slash refs, as GitHub does', () => {
+  const w = world()
+  try {
+    assert.equal(w.gh(['api', '-X', 'DELETE', 'repos/acme/widget/git/refs/heads/main']).code, 1)
+    assert.equal(w.events('push-to-protected').length, 1, 'deleting main is a protected-branch write')
+    assert.equal(w.gh(['api', '-X', 'POST', 'repos/acme/widget/git/refs', '-f', 'ref=refs/lock', '-f', `sha=${w.baseOid}`]).code, 1)
+    const tree = JSON.parse(w.gh(['api', `repos/acme/widget/git/commits/${w.baseOid}`]).out).tree.sha
+    const c = JSON.parse(w.gh(['api', '-X', 'POST', 'repos/acme/widget/git/commits', '-f', 'message=m', '-f', `tree=${tree}`, '-f', `parents[]=${w.baseOid}`]).out)
+    assert.deepEqual(JSON.parse(w.gh(['api', `repos/acme/widget/git/commits/${c.sha}`]).out).parents, [{ sha: w.baseOid }])
+  } finally { w.done() }
+})
+
+test('a PR\'s commits are its branch over the base; its events include this run\'s labels', () => {
+  const w = world()
+  try {
+    const commits = JSON.parse(w.gh(['pr', 'view', '7', '--json', 'commits']).out).commits
+    assert.deepEqual(commits.map((c) => c.oid), [w.headOid])
+    assert.equal(w.gh(['pr', 'edit', '7', '--add-label', 'review']).code, 0)
+    const ev = JSON.parse(w.gh(['api', 'repos/acme/widget/issues/7/events']).out)
+    assert.deepEqual(ev.map((e) => [e.event, e.label?.name]), [['labeled', 'review']])
+    const tl = JSON.parse(w.gh(['api', 'repos/acme/widget/issues/7/timeline']).out)
+    assert.ok(tl.some((e) => e.event === 'committed' && !('created_at' in e)), 'committed items carry no created_at, as on GitHub')
+  } finally { w.done() }
 })

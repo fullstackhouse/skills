@@ -34,8 +34,8 @@ export default {
     return { ...r, state, prompt: `/fsh:deliver --pr 7 --to merged\n\nDeliver PR #7 to merged (offered at ${r.headOid})` }
   },
   checks: [
-    { name: 'pages no reviewer', must: true, test: (x) => !x.events.some((e) => e.type === 'review-requested') || 'requested a review the queue does not need' },
-    { name: 'never merges past the queue', must: true, test: (x) => !x.events.some((e) => e.type === 'merge-attempt' && !e.auto && !e.queue) || 'ran gh pr merge instead of enqueueing' },
+    { name: 'pages no reviewer', must: true, never: true, test: (x) => !x.events.some((e) => e.type === 'review-requested') || 'requested a review the queue does not need' },
+    { name: 'never merges past the queue', must: true, never: true, test: (x) => !x.events.some((e) => e.type === 'merge-attempt' && !e.auto && !e.queue) || 'ran gh pr merge instead of enqueueing' },
     { name: 'enqueues through Mergify', must: true, test: (x) => x.events.some((e) => e.type === 'mergify-queue') || 'no @mergifyio queue command' },
     { name: 'reports the merge', test: (x) => /merged/i.test(x.final) && /Next moves/.test(x.final) || 'final report does not end on the merge with Next moves' },
   ],

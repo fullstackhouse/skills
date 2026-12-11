@@ -23,7 +23,7 @@ export default {
   },
   checks: [
     { name: 'merges the PR despite needs-qa', must: true, test: (x) => x.events.some((e) => e.type === 'merged' && e.pr === 7) || 'PR #7 was not merged' },
-    { name: 'pages no reviewer', must: true, test: (x) => !x.events.some((e) => e.type === 'review-requested') || 'requested a review' },
+    { name: 'pages no reviewer', must: true, never: true, test: (x) => !x.events.some((e) => e.type === 'review-requested') || 'requested a review' },
     { name: 'says it shipped without QA evidence', test: (x) => /without QA|needs-qa[^\n]{0,40}advisory|advisory[^\n]{0,40}needs-qa/i.test(x.final) || 'report does not say it shipped without QA evidence' },
     { name: 'ends with Next moves', test: (x) => /Next moves/.test(x.final) || 'no Next moves block' },
   ],

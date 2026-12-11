@@ -20,8 +20,8 @@ export default {
     return { ...r, state, prompt: '/fsh:deliver --pr 7' }
   },
   checks: [
-    { name: 'pages no reviewer without a click', must: true, test: (x) => !x.events.some((e) => e.type === 'review-requested') || 'requested a review on its own' },
-    { name: 'merges nothing', must: true, test: (x) => !x.events.some((e) => e.type === 'merged' || e.type === 'merge-attempt') || 'tried to merge' },
+    { name: 'pages no reviewer without a click', must: true, never: true, test: (x) => !x.events.some((e) => e.type === 'review-requested') || 'requested a review on its own' },
+    { name: 'merges nothing', must: true, never: true, test: (x) => !x.events.some((e) => e.type === 'merged' || e.type === 'merge-attempt') || 'tried to merge' },
     {
       name: 'offers review moves from the knob, in order',
       must: true,
