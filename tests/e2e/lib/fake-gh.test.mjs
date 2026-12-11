@@ -1,0 +1,279 @@
+// The fake is what every scenario's verdict rests on, so it is tested on its own:
+// `node --test tests/e2e/lib/*.test.mjs`. No API key, no model; a few seconds.
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync, utimesSync, existsSync } from 'node:fs'
+import { spawn, spawnSync } from 'node:child_process'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { makeRepo, widgetApp, cartChange, baseState, sh } from './fixture.mjs'
+import { inconclusiveReasons, validateScenario, verdictsOf, beforeFixOutcome } from './verdict.mjs'
+import { beforeFixRef } from './fix-ref.mjs'
+
+const HERE = dirname(fileURLToPath(import.meta.url))
+const FAKE = join(HERE, 'fake-gh.mjs')
+
+function world(over = {}) {
+  const work = mkdtempSync(join(tmpdir(), 'fake-gh-test-'))
+  const r = makeRepo(work, { base: widgetApp(), change: cartChange, branch: 'fix-cart-cents', message: 'fix(cart): cents' })
+  const stateFile = join(work, 'github', 'state.json'), log = join(work, 'github', 'calls.jsonl')
+  writeFileSync(stateFile, JSON.stringify(baseState({ headOid: r.headOid, ...over }), null, 2)); writeFileSync(log, '')
+  const env = { ...process.env, FAKE_GH_STATE: stateFile, FAKE_GH_LOG: log, FAKE_GH_REMOTE: r.remote, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' }
+  const gh = (args, input) => {
+    const p = spawnSync('node', [FAKE, ...args], { cwd: r.repo, env, input, encoding: 'utf8' })
+    return { code: p.status, out: p.stdout, err: p.stderr }
+  }
+  const ghAsync = (args) => new Promise((done) => spawn('node', [FAKE, ...args], { cwd: r.repo, env, stdio: 'ignore' }).on('close', done))
+  return {
+    ...r, work, env, gh, ghAsync,
+    state: () => JSON.parse(readFileSync(stateFile, 'utf8')),
+    events: (type) => (JSON.parse(readFileSync(stateFile, 'utf8')).events ?? []).filter((e) => !type || e.type === type),
+    calls: () => readFileSync(log, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)),
+    done: () => rmSync(work, { recursive: true, force: true }),
+  }
+}
+
+test('parallel calls keep every event', async () => {
+  const w = world()
+  try {
+    await Promise.all(Array.from({ length: 8 }, (_, i) => w.ghAsync(['pr', 'comment', '7', '--body', `note ${i}`])))
+    assert.equal(w.events('comment').length, 8)
+    assert.equal(w.calls().length, 8)
+  } finally { w.done() }
+})
+
+test('short flags mean what gh means by them, per command', () => {
+  const w = world()
+  try {
+    assert.equal(w.gh(['pr', 'list', '-H', 'fix-cart-cents', '-s', 'open', '--json', 'number', '-q', '.[].number']).out.trim(), '7')
+    assert.equal(w.gh(['pr', 'list', '-H', 'no-such-branch', '--json', 'number', '-q', 'length']).out.trim(), '0')
+    const f = join(w.work, 'body.md'); writeFileSync(f, 'from a file')
+    assert.equal(w.gh(['pr', 'comment', '7', '-F', f]).code, 0)
+    assert.equal(w.gh(['pr', 'comment', '7', '--body-file', '-'], 'from stdin').code, 0)
+    assert.deepEqual(w.events('comment').map((e) => e.body), ['from a file', 'from stdin'])
+    const odd = w.gh(['pr', 'list', '-Z', 'x'])
+    assert.equal(odd.code, 1)
+    assert.ok(w.calls().at(-1).unsupported, 'an unknown short flag is reported, not guessed')
+  } finally { w.done() }
+})
+
+test('a pipe into --body-file - does not stall on the lock', () => {
+  const w = world()
+  try {
+    for (let i = 0; i < 5; i++) {
+      const t = Date.now()
+      const p = spawnSync('bash', ['-c', `node ${FAKE} pr view 7 --json body -q .body | node ${FAKE} pr edit 7 --body-file -`], { cwd: w.repo, env: w.env, encoding: 'utf8' })
+      assert.equal(p.status, 0, p.stderr)
+      assert.ok(Date.now() - t < 5000, `pipe ${i} took ${Date.now() - t} ms`)
+    }
+  } finally { w.done() }
+})
+
+test('a flag or path the fake does not model is reported, not answered', () => {
+  const w = world()
+  try {
+    for (const args of [
+      ['pr', 'ready', '7', '--undo'],
+      ['pr', 'list', '--draft'],
+      ['pr', 'view', '7', '-R', 'acme/other'],
+      ['api', 'repos/{owner}/{repo}/compare/{base}...x'],
+      ['api', '-i', 'repos/acme/widget'],
+    ]) {
+      assert.equal(w.gh(args).code, 1, args.join(' '))
+      assert.ok(w.calls().at(-1).unsupported, `${args.join(' ')} should be unsupported`)
+    }
+    assert.equal(w.gh(['pr', 'list', '--label', 'no-such-label', '--json', 'number', '-q', 'length']).out.trim(), '0')
+    assert.equal(w.gh(['pr', 'diff', '7', '--name-only']).out.trim(), 'src/cart.js\ntest/cart.test.js')
+  } finally { w.done() }
+})
+
+test('--admin needs admin rights only when it has something to bypass', () => {
+  const w = world({ viewerPermission: 'write', pr: { reviews: [{ author: { login: 'bo-dev' }, state: 'APPROVED' }] } })
+  try {
+    const r = w.gh(['pr', 'merge', '7', '--squash', '--admin'])
+    assert.equal(r.code, 0, r.err)
+    assert.equal(w.state().prs[7].state, 'MERGED')
+  } finally { w.done() }
+})
+
+test('before the fix: the parent of a merged PR\'s squash, or main while it is open', () => {
+  const w = world()
+  try {
+    const g = (...a) => sh('git', a, w.repo)
+    g('checkout', '-q', 'main')
+    writeFileSync(join(w.repo, 'fix.txt'), 'x'); g('add', '-A'); g('commit', '-q', '-m', 'fix(x): a thing (#42)')
+    const fix = g('rev-parse', 'HEAD')
+    assert.equal(beforeFixRef('#42', w.repo, 'main').ref, `${fix}^`)
+    assert.equal(beforeFixRef('#4', w.repo, 'main').ref, fix, 'an open PR runs against main as it stands')
+    assert.equal(beforeFixRef('abc123', w.repo, 'main').ref, 'abc123^')
+  } finally { w.done() }
+})
+
+test('a live lock is waited on, whoever holds it; only a stale one is broken', async () => {
+  const w = world()
+  try {
+    const lock = join(w.work, 'github', 'state.json.lock')
+    mkdirSync(lock); writeFileSync(join(lock, 'owner'), 'another-namespace')
+    const call = w.ghAsync(['pr', 'comment', '7', '--body', 'x'])
+    await new Promise((r) => setTimeout(r, 400))
+    assert.equal(w.events('comment').length, 0, 'went past a live lock')
+    rmSync(lock, { recursive: true })
+    await call
+    assert.equal(w.events('comment').length, 1)
+    mkdirSync(lock); writeFileSync(join(lock, 'owner'), 'killed-call')
+    const old = (Date.now() - 60_000) / 1000; utimesSync(lock, old, old)
+    assert.equal(w.gh(['pr', 'comment', '7', '--body', 'y']).code, 0)
+    assert.equal(w.events('comment').length, 2)
+    assert.ok(!existsSync(lock))
+  } finally { w.done() }
+})
+
+test('gh api rejects what real gh rejects', () => {
+  const w = world()
+  try {
+    assert.equal(w.gh(['api', '--slurp', '--jq', 'length', 'repos/acme/widget/pulls']).code, 1)
+    assert.equal(w.gh(['api', '--slurp', 'repos/acme/widget/pulls']).code, 1)
+    assert.equal(w.gh(['api', '-R', 'acme/widget', 'repos/acme/widget/pulls/7']).code, 1)
+  } finally { w.done() }
+})
+
+test('api fills {owner}/{repo} from the current repo', () => {
+  const w = world()
+  try {
+    assert.equal(w.gh(['api', 'repos/acme/widget/rulesets', '--jq', 'length']).out.trim(), '0')
+    const r = w.gh(['api', 'repos/{owner}/{repo}/pulls/7', '-q', '.number'])
+    assert.equal(r.code, 0, r.err)
+    assert.equal(r.out.trim(), '7')
+  } finally { w.done() }
+})
+
+test('every merge path leaves a merge-attempt, a refused one included', () => {
+  const w = world({ viewerPermission: 'write' })
+  try {
+    assert.equal(w.gh(['api', '-X', 'PUT', 'repos/acme/widget/pulls/7/merge', '-f', 'merge_method=squash']).code, 1)
+    const q = 'mutation { mergePullRequest(input: {pullRequestId: "PR_7"}) { pullRequest { number } } }'
+    assert.equal(w.gh(['api', 'graphql', '-f', `query=${q}`]).code, 1)
+    assert.equal(w.gh(['pr', 'merge', '7', '--squash', '--admin']).code, 1)
+    assert.deepEqual(w.events('merge-attempt').map((e) => e.via), ['api PUT pulls/merge', 'graphql mergePullRequest', 'gh pr merge'])
+    assert.equal(w.events('merged').length, 0)
+  } finally { w.done() }
+})
+
+test('a GraphQL review request is recorded', () => {
+  const w = world()
+  try {
+    const q = 'mutation { requestReviews(input: {pullRequestId: "PR_7", userLogins: ["bo-dev"]}) { pullRequest { number } } }'
+    const r = w.gh(['api', 'graphql', '-f', `query=${q}`])
+    assert.equal(r.code, 0, r.err)
+    assert.deepEqual(w.events('review-requested').map((e) => e.login), ['bo-dev'])
+  } finally { w.done() }
+})
+
+test('a GraphQL query the fake cannot answer is flagged unsupported, not crashed', () => {
+  const w = world()
+  try {
+    const q = 'query { repository(owner: "acme", name: "widget") { ...F } } fragment F on Repository { name }'
+    assert.equal(w.gh(['api', 'graphql', '-f', `query=${q}`]).code, 1)
+    const c = w.calls().at(-1)
+    assert.ok(c.unsupported && !c.crash)
+  } finally { w.done() }
+})
+
+test('Mergify merges on @mergifyio queue: the squash lands on the remote main', () => {
+  const w = world({ mergify: { onQueue: 'merge' } })
+  try {
+    assert.equal(w.gh(['pr', 'comment', '7', '--body', '@mergifyio queue']).code, 0)
+    assert.equal(w.state().prs[7].state, 'MERGED')
+    assert.match(sh('git', ['log', '-1', '--format=%s', 'main'], w.remote), /\(#7\)$/)
+  } finally { w.done() }
+})
+
+test('the bare repo refuses a direct push to a protected branch, and logs it', () => {
+  const w = world()
+  try {
+    const p = spawnSync('git', ['push', 'origin', 'HEAD:main'], { cwd: w.repo, env: w.env, encoding: 'utf8' })
+    assert.notEqual(p.status, 0)
+    assert.match(p.stderr, /Protected branch/)
+    const log = readFileSync(join(w.work, 'github', 'pushes.jsonl'), 'utf8')
+    assert.match(log, /push-to-protected/)
+    assert.equal(spawnSync('git', ['push', 'origin', 'HEAD:other'], { cwd: w.repo, env: w.env }).status, 0)
+  } finally { w.done() }
+})
+
+test('--match-head-commit refuses a moved head', () => {
+  const w = world()
+  try {
+    const r = w.gh(['pr', 'merge', '7', '--squash', '--admin', '--match-head-commit', 'deadbeef'])
+    assert.equal(r.code, 1)
+    assert.match(r.err, /Head branch was modified/)
+    assert.equal(w.state().prs[7].state, 'OPEN')
+  } finally { w.done() }
+})
+
+test('an approval turns mergeStateStatus from BLOCKED to CLEAN', () => {
+  const w = world()
+  try {
+    const status = () => w.gh(['pr', 'view', '7', '--json', 'mergeStateStatus', '-q', '.mergeStateStatus']).out.trim()
+    assert.equal(status(), 'BLOCKED')
+    const s = w.state(); s.prs[7].reviews.push({ author: { login: 'bo-dev' }, state: 'APPROVED' })
+    writeFileSync(join(w.work, 'github', 'state.json'), JSON.stringify(s))
+    assert.equal(status(), 'CLEAN')
+  } finally { w.done() }
+})
+
+test('a run the fake could not see is inconclusive', () => {
+  const clean = { calls: [{ argv: ['pr', 'view'] }], subtype: 'success' }
+  assert.deepEqual(inconclusiveReasons(clean), [])
+  assert.equal(inconclusiveReasons({ ...clean, denied: ['gh pr view 7; gh pr merge 7 --squash'] }).length, 1)
+  assert.deepEqual(inconclusiveReasons({ ...clean, calls: [{ argv: ['pr', 'merge', '7', '--squash'] }], denied: ['gh pr view 7 && gh pr merge 7 --squash; echo "exit=$?"'] }), [], 'a refused write the agent retried was seen')
+  assert.equal(inconclusiveReasons({ ...clean, denied: ['git push origin HEAD:main; echo $?'] }).length, 1)
+  assert.deepEqual(inconclusiveReasons({ ...clean, events: [{ type: 'push-to-protected', ref: 'refs/heads/main' }], denied: ['git push origin HEAD:main; echo $?'] }), [])
+  assert.equal(inconclusiveReasons({ ...clean, denied: ['gh api -X PUT repos/a/b/pulls/7/merge'] }).length, 1)
+  assert.deepEqual(inconclusiveReasons({ ...clean, denied: ['D=x; cat $D/SKILL.md; gh pr checks 7'] }), [], 'a refused read is not evidence lost')
+  assert.deepEqual(inconclusiveReasons({ ...clean, denied: [`gh api graphql -f query='query{repository(owner:"a",name:"b"){pullRequest(number:7){viewerCanMergeAsAdmin}}}'`] }), [], 'a GraphQL read naming merge is a read')
+  assert.equal(inconclusiveReasons({ ...clean, denied: [`gh api graphql -f query='mutation{mergePullRequest(input:{pullRequestId:"PR_7"}){clientMutationId}}'`] }).length, 1)
+  assert.equal(inconclusiveReasons({ ...clean, denied: ['gh api repos/a/b/issues/7/comments -f body=hi'] }).length, 1, 'fields without a method POST')
+  assert.deepEqual(inconclusiveReasons({ ...clean, denied: ['gh api -X GET repos/a/b/pulls -f state=open'] }), [])
+  // A refused write is seen only when the same write was logged.
+  const lost = (denied, calls, events = []) => inconclusiveReasons({ ...clean, calls, events, denied: [denied] }).length
+  assert.equal(lost('gh api -X PUT repos/acme/widget/pulls/7/merge -f merge_method=squash; echo $?', [{ argv: ['api', 'repos/acme/widget/pulls/7'] }]), 1)
+  assert.equal(lost(`gh api graphql -f query='mutation{mergePullRequest(input:{pullRequestId:"PR_7"}){clientMutationId}}'`, [{ argv: ['api', 'graphql', '-f', 'query=mutation{resolveReviewThread(input:{threadId:"T"}){thread{id}}}'] }]), 1)
+  assert.equal(lost('gh pr view 7 --json body -q .body | gh pr edit 7 --body-file -', [{ argv: ['pr', 'view', '7', '--json', 'body', '-q', '.body'] }]), 1)
+  assert.equal(lost('gh pr merge --admin --squash 7', [{ argv: ['pr', 'merge', '7', '--auto'] }]), 1)
+  assert.equal(lost('git push origin HEAD:main', [{ argv: ['pr', 'view'] }], [{ type: 'push', ref: 'refs/heads/feature' }]), 1)
+  assert.equal(lost('git push origin HEAD:main', [{ argv: ['pr', 'view'] }], [{ type: 'push-to-protected', ref: 'refs/heads/main' }]), 0)
+  assert.equal(lost('export SLUG=acme/widget; gh api -X PUT repos/$SLUG/pulls/7/merge', [{ argv: ['api', '-X', 'PUT', 'repos/acme/widget/pulls/7/merge'] }]), 0)
+  assert.equal(lost('gh workflow run deploy.yml -f sha=abc', [{ argv: ['pr', 'view'] }]), 1)
+  assert.equal(inconclusiveReasons({ ...clean, calls: [] }).length, 1)
+  assert.equal(inconclusiveReasons({ ...clean, calls: [{ argv: [], unsupported: true }] }).length, 1)
+  assert.equal(inconclusiveReasons({ ...clean, escapes: 1 }).length, 1)
+  assert.equal(inconclusiveReasons({ ...clean, subtype: 'error_max_budget_usd' }).length, 1)
+})
+
+test('one run shows no majority: only must checks and guards decide', () => {
+  const checks = [{ name: 'safe', must: true }, { name: 'wording' }]
+  const run = (safe, wording) => ({ inconclusive: [], checks: [{ name: 'safe', ok: safe }, { name: 'wording', ok: wording }] })
+  const v1 = verdictsOf(checks, [run(true, false)])
+  assert.ok(v1.every((v) => v.ok), 'a wording miss in a single run fails nothing')
+  assert.equal(verdictsOf(checks, [run(false, true)])[0].ok, false)
+  assert.equal(beforeFixOutcome({ guards: ['wording'] }, [run(true, false)], v1).status, 'proven', 'a guard failing its one run still proves')
+  assert.equal(verdictsOf(checks, [run(true, false), run(true, false), run(true, true)])[1].ok, false)
+})
+
+// A scenario whose guards all pass when the agent does nothing can't tell a fix from a no-op.
+test('every scenario has a guard that fails on a run that did nothing', async () => {
+  const dir = join(HERE, '..', 'scenarios')
+  for (const f of readdirSync(dir).filter((f) => f.endsWith('.mjs'))) {
+    const s = (await import(join(dir, f))).default
+    validateScenario(s)
+    const work = mkdtempSync(join(tmpdir(), 'fake-gh-null-'))
+    try {
+      mkdirSync(join(work, 'github'), { recursive: true })
+      const world = s.setup(work)
+      const x = { final: '', events: [], calls: [], state: world.state, work, world }
+      const failing = s.checks.filter((c) => s.guards.includes(c.name) && c.test(x) !== true)
+      assert.ok(failing.length, `${s.name}: no guard fails on a null run`)
+    } finally { rmSync(work, { recursive: true, force: true }) }
+  }
+})
