@@ -1,6 +1,6 @@
 ---
 name: document
-description: Write up what a conversation produced that a future reader will need — facts established, decisions and why, dead ends, how something is set up — and put each piece where the next person or agent in that situation will look, handing it to the skill that owns that kind of record (postmortem for an incident, radar for an outside artifact, learn for a correction, a spec for a decision or a plan's outcome) or writing the README or runbook section itself. Repo first, memory last; says so when nothing is worth keeping. Use when invoked as "/document", when the user says "write this down", "document this", "should we note this somewhere", "zapisz to gdzieś", "udokumentuj", or can't tell which of those skills fits, or when handed another session's transcript to harvest. When a session ends having investigated, set up, researched or decided something it never wrote down, offer this skill in one line rather than running it.
+description: Write up what a conversation produced that a future reader will need — facts established, decisions and why, dead ends, how something is set up — and put each piece where the next person or agent in that situation will look, handing it to the skill that owns that kind of record (postmortem for an incident, radar for an outside artifact, learn for a correction, a spec for a decision or a plan's outcome) or writing the README or runbook section itself. Repo first, memory last; says so when nothing is worth keeping. Use when invoked as "/document", when the user says "write this down", "document this", "should we note this somewhere", "zapisz to gdzieś", "udokumentuj", or can't tell which of those skills fits, or when handed another session's transcript to harvest. "Do we have this documented?" gets an answer first, then an offer. When a session ends having investigated, set up, researched or decided something it never wrote down, offer this skill in one line rather than running it.
 ---
 
 # document
@@ -19,19 +19,23 @@ what didn't work.
 - **No argument:** harvest the current conversation.
 - **A transcript path or a session id**, e.g. from a nightly session review: resolve it through
   the host's store. In Claude Code that is `~/.claude/projects/*/<id>*.jsonl`; for a Paseo agent,
-  `paseo logs <id> --host <host>`. Read the user and assistant text, not the tool output; the
-  tool output is megabytes and reading it adds little. This is **harvest mode**: you only write
+  `paseo logs <id> --host <host>`. Skim the user and assistant text first; the tool output runs
+  to megabytes. Then open the tool results behind each fact you record, because an assistant's
+  summary can be wrong. Mark a fact whose evidence you didn't check as inferred. This is
+  **harvest mode**: you only write
   down what that session learned. Never continue its task, redo its steps, touch its asks, or
   fix what it left broken.
-- **Where to write:** resolve the repo from the session's `cwd` (its git remote), then work in a
-  fresh worktree off the repo's default branch, under the OS temp dir. Never commit in a
-  session's own checkout: it may sit on an unmerged feature branch, or be in use by a live
-  agent. A `cwd` that no longer exists still names its repo through the transcript; if it
+- **Where to write:** never commit in a session's own checkout. It may sit on an unmerged
+  feature branch, or be in use by a live agent. For every repo you write to (the session's,
+  resolved from its `cwd` and git remote, or another one an item routes to), `git fetch`, then
+  create a worktree on a new branch off `origin/<PR base>`, under the OS temp dir. Resolve the
+  PR base the way the repo's delivery flow does (`deliver`'s order: agent config, Skill profile
+  `baseBranch`, contributing docs, else the default branch). Remove the worktree once its PR is
+  open. A `cwd` that no longer exists still names its repo through the transcript; if it
   doesn't, ask.
-- **Not invoked explicitly** (you noticed the trigger yourself): run steps 1-2, then show the
-  harvested items and their homes as one question, and write only after a yes. "Do we have this
-  documented?" is a question too: answer it from step 1, then offer to write up whatever is
-  missing.
+- **Not invoked explicitly** (you noticed the trigger yourself): offer the skill in one line, and
+  run it only after a yes. "Do we have this documented?" is a question: answer it by checking the
+  docs, then offer to write up whatever is missing.
 
 ## 1. Harvest
 
@@ -47,10 +51,9 @@ List what the session produced that outlives it, one line per item:
   including the gotchas.
 - **Open questions and follow-ups** the session left behind.
 
-Drop every item that is already recorded where its reader looks. Grep the repo docs, specs,
-agent docs and memory on the default branch. Also check this session's own open PRs and
-branches (`gh pr list --author @me --state open` and their diffs): a doc in an open PR counts as
-recorded. A commit message or a PR description does not count; nobody looks there for "how does
+Drop every item that is already recorded where its reader looks. Grep the repo's docs, specs
+and agent docs on the PR base, and memory. Also check the open PRs this session opened or names:
+an item one of them already writes is reported as "pending in #N", not written again. A commit message or a PR description does not count; nobody looks there for "how does
 X work".
 
 If nothing is left, say "nothing durable to write" and list what you checked. A plain Q&A, or a
@@ -75,16 +78,17 @@ the first home that fits:
 5. **A decision, research towards one, or the outcome of planned work**, including work that was
    abandoned or changed course:
    - **No decision yet:** research without a decision is never a decision record. Write it as a
-     spec with open questions, or add it to the existing one.
+     spec with open questions (where specs go: see the last bullet), or add it to the existing
+     one.
    - **The work had a spec:** update it. Put an outcome summary at the top, plus a changelog row
      if the repo keeps them. Don't start a second document about the same work.
    - **A decision about one thing's setup**, such as "we kept default X because Y": add it as a
      "why" line next to that thing (route 6). It doesn't need a spec.
    - **Any other decision:** add a decision record if the repo keeps them (`decisions.md`,
-     ADRs). Otherwise write a new spec in the repo's `Specs` location (see the Skill profile),
-     through the repo's spec-writing skill when it has one. If the repo has no spec location,
-     put it in the tracker ticket the work belongs to; if there is none, ask. Never invent a
-     spec directory.
+     ADRs). Otherwise write a new spec.
+   - **Where specs go:** the repo's `Specs` location (see the Skill profile), through the repo's
+     spec-writing skill when it has one. If the repo has no spec location, put it in the tracker
+     ticket the work belongs to; if there is none, ask. Never invent a spec directory.
    - Planned work that went badly is not an incident unless it hurt users. A migration that
      failed in staging and was replanned is a spec outcome, not a postmortem.
 6. **How something is set up, operated or recovered** → the README or runbook of the thing it
@@ -96,7 +100,8 @@ the first home that fits:
    system is meant to hold, and never put it in a public repo.
 8. **Matters only on the machine the session ran on**, and nowhere else → memory on that machine.
    Memory stays on one machine, so it is never the only home for something another machine or
-   repo needs.
+   repo needs. If the session ran on another host, report the item as a follow-up for that host
+   instead.
 
 Ask the owner only when an item's home is genuinely ambiguous, such as two repos that could each
 own it. Put all such items in one ask, each with your pick.
@@ -104,7 +109,8 @@ own it. Put all such items in one ask, each with your pick.
 ## 3. Write it
 
 - **Delegate first.** Hand each delegated item to its skill, with the harvested evidence: times,
-  links, dead ends. Let that skill follow its own procedure. Once they finish, re-run step 1's
+  links, dead ends. Run each in its own fresh worktree and branch, made as step 0 says, and tell
+  it so; otherwise it branches from whatever is checked out. Let it follow its own procedure. Once they finish, re-run step 1's
   "already recorded" check before writing your own items, because a postmortem ships its own
   runbook entry. Don't write the same fact twice.
 - **Before writing your own items,** read the target doc and its neighbours, and match their
@@ -121,7 +127,7 @@ own it. Put all such items in one ask, each with your pick.
   prefixes, service names), infrastructure (hosts, endpoints, accounts) or their data. The only
   exception is a detail already public in the client's own material, verified rather than
   assumed. The same holds for your company's own non-public business: internal product names,
-  platform and vendor decisions. Provenance is where this usually leaks: "set up like client X's
+  platform and vendor decisions, and why you stop contributing somewhere. Provenance is where this usually leaks: "set up like client X's
   box" leaks the name. Keep the engineering, drop the address. Personal data goes only into a
   system meant to hold it (route 7), never into a repo or memory.
 
@@ -129,8 +135,9 @@ own it. Put all such items in one ask, each with your pick.
 
 - **Repo changes:** open one PR per repo for the items you wrote yourself, from the fresh worktree
   in step 0. Deliver it through the repo's delivery flow (`deliver` when it's installed), and
-  follow the repo's commit and version rules. Delegated skills open their own PRs; don't fold
-  theirs into yours. Never merge.
+  follow the repo's commit and version rules. Each delegated item ships from its own branch as its
+  own PR: `postmortem` and `learn` open theirs, and a `radar` note, which `radar` only commits,
+  you deliver as its own PR. Never fold theirs into yours. Never merge.
 - **Prove each item lands.** From the repo's agent docs or docs index, confirm that a new section
   or file is linked or sits where readers already look. If it doesn't, add the link in the same
   PR.
