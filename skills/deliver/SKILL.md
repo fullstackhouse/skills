@@ -11,7 +11,7 @@ CI is slow and every avoidable push is a real cost — front-load everything loc
 
 **Without a click, stop at `ready`.** This is every run without `--to` (how **kickoff**, **pickup** and **overnight** call this): everything through Phase 6c runs — checks, confidentiality gate, review, PR, CI loop, the tracker's move to *in review*, QA where the repo gates on it — then Phase 7 assesses `ready`, writes the [Next moves](#next-moves), skips Phase 7b, and reports. Nothing is merged; the decision of how far to deliver stays with the owner. `--no-merge` is accepted and means the same. `--review-rounds 0` stops at `ready` too, and its Next moves say no local review ran.
 
-**No review is requested without a click.** Requesting one exists to unblock a merge, and there is no merge to unblock; a human is going to open this PR anyway, which is the whole point of handing it back. Requesting one from here would page a colleague per item on an unattended `overnight` run — for a PR whose author has not yet looked at it. A click on a `REVIEW_REQUIRED` PR is what requests one ([Deliver to a level](#deliver-to-a-level), step 8).
+**No review is requested without a click.** Requesting one exists to unblock a merge, and there is no merge to unblock; a human is going to open this PR anyway, which is the whole point of handing it back. Requesting one from here would page a colleague per item on an unattended `overnight` run — for a PR whose author has not yet looked at it. On a `REVIEW_REQUIRED` PR the Next moves offer one [review move](#review-moves) per candidate, so the owner picks who is paged; a Deliver click that still meets a missing approval requests the first candidate ([Deliver to a level](#deliver-to-a-level), step 8).
 
 **Stacked mode:** when invoked with `--base <branch>`, that branch — not the repo's default branch — is what this PR targets and what every diff in this run is computed against. Its purpose is stacking: the parent branch is usually itself an open PR, so this PR's diff shows only the increment on top of it instead of replaying the parent's changes. Phase 0 resolves it once into `BASE_REF`; nothing downstream re-derives it. Phase 7's stacked-base check then does exactly what it always did — a base that is an open PR blocks the merge — which under `--base` is the expected outcome, not a surprise: land the parent first.
 
@@ -20,6 +20,7 @@ CI is slow and every avoidable push is a real cost — front-load everything loc
 ## Arguments
 
 - **`--pr <N> [--to <level>] [--parent <P> --parent-head <psha>]`** — deliver an existing PR, resolving its head yourself. Without `--to` (or with `--to ready`) it re-proves `ready` and refreshes the Next moves. With a higher level it needs the owner's click and runs [Deliver to a level](#deliver-to-a-level). `--parent` is for a PR that was stacked on PR `<P>` at head `<psha>`.
+- **`--pr <N> --request-review <login>`** — carry out a review move: request `<login>`'s review on PR `<N>`, then refresh the Next moves. Needs the owner's click; see [Request a review](#request-a-review).
 - **`--no-merge`** — the default: stop at `ready`. Accepted so existing callers keep working.
 - **`--merge-only --pr <N> --expect-head <sha> [--parent …]`** — deprecated, accepted for one release: the same as `--pr <N> --to <the first level above ready>`, with `<sha>` as the approved head. Unlike the old mode, that waits for the merge level's deploy too, and may push CI fixes below the material-change measure.
 - **`--base <branch>`** — target `<branch>` instead of the repo default, and compute every diff in the run against it. For stacking.
@@ -44,7 +45,7 @@ This skill is repo-agnostic. The concrete commands, reviewer, and merge policy c
 
   Same order `upstream-pr` uses, so the two skills cannot disagree about where a repo's work lands. Ignore a literal `"auto"` at tiers 2–3 — it means "detect", not a branch called `auto`. Phase 0 resolves it once into `BASE_REF`; every later phase reads that variable rather than re-deriving a base of its own, and the report states which tier the value came from whenever it was not the default branch.
 - **Review on the record** — the `## Skill profile` key **`reviewer`** (singular): a PR review bot's **login** (`copilot-pull-request-reviewer` is the usual one), set only by repos that want a bot review attached to the PR. Its presence is what switches Phase 6b on; `--bot-review` / `--no-bot-review` override it for one run. It is not the reviewer that hardens the change — that is Phase 3, and it runs whether or not this key exists.
-- **Human reviewers** — the `## Skill profile` key **`reviewers`** (plural), a distinct knob: who to request when a Deliver click meets a missing approval the clicker cannot bypass ([Deliver to a level](#deliver-to-a-level), step 8). Unset, a candidate is derived from recent merged PRs.
+- **Human reviewers** — the `## Skill profile` key **`reviewers`** (plural), a distinct knob: the candidates the [review moves](#review-moves) offer, in order, and the one a Deliver click requests when it meets a missing approval the clicker cannot bypass ([Deliver to a level](#deliver-to-a-level), step 8). Unset, candidates are derived from recent merged PRs.
 - **Levels** — read from the repo's workflows, never configured: see [Levels](#levels). An `ownerCanSelfMerge` profile key is ignored; the owner's click is what authorizes `--admin` ([Deliver to a level](#deliver-to-a-level), step 8), except where a merge queue runs.
 - **Label names** — every label this skill sets or gates on is a role whose name the repo may change or turn off in `labels.roles` of `.ai/agentic.config.json`; the names below are the defaults. Read them per [references/labels.md](references/labels.md) before the first label is set or read, add labels only through its guard, and skip a role the repo set to `null`.
 - **Merge queue** — read from the repo, never guessed: a `labels.roles.enqueue` label, a Mergify config with queue rules, or a GitHub `merge_queue` ruleset on the base. Then step 8 enqueues instead of merging, per [references/merge-queue.md](references/merge-queue.md).
@@ -100,19 +101,43 @@ Next moves — PR #<N>: <one plain line on what it does>
 Now: ready | on <level> | waiting on <what>
 Levels read: dev ← deploy-dev.yml (push to main); prod ← deploy-prod.yml (dispatched); skipped: <workflow> (<why>)
 Proof: review <…>; CI <…>; QA <…>
+- Request review from <login>: "Request review on PR #<N> from <login>" → /deliver --pr <N> --request-review <login>
 - Deliver to <level>: "Deliver PR #<N> to <level> (offered at <head sha>)" → /deliver --pr <N> --to <level>
 ```
 
-- **Moves:** one per level above the current one, up to the clicker's cap, lowest first and marked recommended. The instruction is exact, because a host sends it back verbatim; add `--parent <P> --parent-head <psha>` for a child stacked on an open PR. No "when green" variants: every move waits for green, because waiting is the agent's job.
+- **Moves:** any [review moves](#review-moves) first, then one Deliver move per level above the current one, up to the clicker's cap, lowest first. The first move is the recommended one. The instruction is exact, because a host sends it back verbatim; add `--parent <P> --parent-head <psha>` for a child stacked on an open PR. No "when green" variants: every move waits for green, because waiting is the agent's job.
 - **The clicker's cap.** The clicker is the host's `gh` user:
   ```bash
   LOGIN=$(gh api user --jq .login)
   gh api "repos/$SLUG/collaborators/$LOGIN/permission" --jq .permission   # admin | maintain | write | triage | read
   ```
-  `read` or `triage` gets no moves; say why. `write` and `maintain` get every level; on a `REVIEW_REQUIRED` PR their click requests a review and goes on once it is approved. `admin` gets every level, and their click merges past a missing approval (step 8), except through a merge queue. A dispatched level whose environment has required reviewers that don't include the clicker (`gh api repos/$SLUG/environments/<env> --jq .protection_rules`) caps the moves below it.
+  `read` or `triage` gets no moves; say why. `write` and `maintain` get every level; on a `REVIEW_REQUIRED` PR they also get review moves, and their Deliver click waits for the approval (step 8). `admin` gets every level, and their click merges past a missing approval (step 8), except through a merge queue. A dispatched level whose environment has required reviewers that don't include the clicker (`gh api repos/$SLUG/environments/<env> --jq .protection_rules`) caps the moves below it.
+- <a id="review-moves"></a>**Review moves.** The owner picks who reviews; deliver never picks a person silently. Read `gh pr view <N> --json reviewDecision,reviewRequests,author`. List review moves when all three hold: `reviewDecision` is `REVIEW_REQUIRED`, `reviewRequests` is empty, and the clicker cannot merge past the missing approval (`viewerCanMergeAsAdmin` is false, or a merge queue runs). Give one `Request review from <login>` move per [review candidate](#review-candidates).
+  <a id="review-candidates"></a>**Review candidates** are this one list, used by the review moves and by step 8 alike. Take the `reviewers` knob in its order; when it is unset, take who reviewed the most of the last 20 merged PRs, each reviewer counted once per PR. From either source drop the PR author (requesting them returns `422`), the clicker (useless as their own reviewer), the `reviewer` bot and any other bot, and anyone without write access (their approval does not satisfy the branch rule). Keep the first three:
+  ```bash
+  export AUTHOR=<PR author login> LOGIN=<clicker> REVIEWER=<the reviewer knob, or empty>
+  if [ -n "$KNOB" ]; then printf '%s\n' $KNOB    # the reviewers knob, space-separated, in order
+  else gh pr list --state merged --limit 20 --json reviews \
+    --jq '[.[] | [.reviews[].author.login] | unique[]] | group_by(.) | sort_by(-length) | map(.[0]) | .[]'
+  fi | while read -r c; do
+    case "$c" in "$AUTHOR"|"$LOGIN"|"$REVIEWER"|*'[bot]'|copilot-*) continue ;; esac
+    case "$(gh api "repos/$SLUG/collaborators/$c/permission" --jq .permission 2>/dev/null)" in
+      admin|maintain|write) echo "$c" ;;
+    esac
+  done | head -n 3
+  ```
+  With no candidate, list no review moves and say in `Now:` that the PR needs a reviewer the owner names. A requested review or a `CHANGES_REQUESTED` decision gets no review moves. A review move's instruction runs [Request a review](#request-a-review). A review move pages a person, so run one only on its click, like any move.
 - **Not ready:** no moves, except for a PR that only waits on its parent PR (its move waits for the parent). `Now:` says what blocks. A hard stop is not ready: list no moves, even the one just chosen.
 - **Blocked:** `Now: blocked (<reason>)` and what clears it, in the owner's terms. Don't ask the owner to do what a move would do: a chosen move is already the QA sign-off, so never say QA sign-off or `qa-approved` is still needed. The one exception is a QA `FAIL` whose steps were all refuted or handed up ([Phase 6c](#6c-qa--only-if-the-repo-gates-on-it)): no move signs that off, so say what clears it, a write collaborator's `qa-approved` with a `QA head: <sha>` comment for this head.
 - **Waiting:** while carrying out a move, `Now:` says what it waits on (`CI on #<N>`, `staging deploy`) and the moves are empty. When the owner's move is next, list the remaining ones. At the top level: `Now: on <level>`, no moves.
+
+## Request a review
+
+`--pr <N> --request-review <login>`. **Run it only on the owner's own instruction in this session**, as for [Deliver to a level](#deliver-to-a-level): it pages a person.
+
+1. Read `gh pr view <N> --json author,reviewDecision,reviewRequests`. Refuse when `<login>` is the PR author, since GitHub answers `422`. When `<login>` is already requested, skip step 2.
+2. `gh pr edit <N> --add-reviewer <login>`. Any error means `blocked: <error>`.
+3. End as `--pr <N>` does: re-prove `ready` from proof and write the Next moves with `Now: waiting on <login>'s review` and the Deliver moves. A later Deliver click waits for this review rather than requesting another (step 8).
 
 ## Deliver to a level
 
@@ -206,7 +231,8 @@ It compares `git patch-id --verbatim` of `git diff <merge-base>..<head>` for eac
      - a different head: step 2 on it, then step 6 again;
      - `CLEAN` or `HAS_HOOKS`: merge;
      - `BLOCKED` with `reviewDecision: REVIEW_REQUIRED`, and the clicker can merge as an admin (`gh api graphql -f query='query{repository(owner:"<o>",name:"<r>"){pullRequest(number:<N>){viewerCanMergeAsAdmin}}}'`): first list the base's required checks, from classic protection (`gh api repos/$SLUG/branches/<baseRefName>/protection/required_status_checks`, where a 404 means none) and from rulesets (`gh api repos/$SLUG/rules/branches/<baseRefName>`). Each must have succeeded on `<sha>`. A required check that never ran, or ran late, is not a pass. Only then merge with `--admin`; otherwise report `blocked: branch protection`;
-     - `BLOCKED` with `reviewDecision: REVIEW_REQUIRED`, and the clicker cannot: request the reviewers with `review-loop --source human --pr <N> --base <baseRefName> --gate none --no-fix`, which uses the `reviewers` profile knob or derives a candidate, and report `awaiting-review`, with `Now: waiting on the review`; once it is approved, run this procedure again, since the click still stands. `--no-fix` is what makes `--gate none` safe: a source that fixed and pushed from here would leave the PR's newest commit ungated, unreviewed and unwatched. This is the only place this skill requests a person;
+     - `BLOCKED` with `reviewDecision: REVIEW_REQUIRED`, the clicker cannot, and a review is already requested (`reviewRequests` is not empty, for example from a review move): request no one else, since `review-loop` would derive its own candidate and page a second person. Report `awaiting-review`, with `Now: waiting on <login>'s review`; once it is approved, run this procedure again, since the click still stands;
+     - `BLOCKED` with `reviewDecision: REVIEW_REQUIRED`, the clicker cannot, and no review is requested: request the first [review candidate](#review-candidates) with `gh pr edit <N> --add-reviewer <login>`, and report `awaiting-review`, with `Now: waiting on <login>'s review`; once it is approved, run this procedure again, since the click still stands. With no candidate, report `blocked: no reviewer candidate` and ask the owner to name one. Apart from a review move's click, this is the only place this skill requests a person;
      - any other `BLOCKED`: `blocked: branch protection`;
      - `UNSTABLE`: go back to step 6 once, since a late check may still be running; still `UNSTABLE` means `CI failed`;
      - `BEHIND` or `DIRTY`: bring it up to date in the working copy with `git fetch origin <baseRefName> && git merge --no-edit origin/<baseRefName>`. On a conflict, resolve it so the PR keeps doing what it did, then `git add <files> && git commit --no-edit`; when it can't be resolved without changing the PR's scope or a decision in the ask, `git merge --abort` and report `blocked: conflict with base`. Then run same-change(`<sha>`, `HEAD`). If it passes and no conflict was resolved, push with `git push --force-with-lease=refs/heads/<headRefName>:<sha> origin HEAD:refs/heads/<headRefName>`; when the lease is rejected, go to step 2 on the new head, and on any other failure report `blocked: push failed: <git message>`. Use `HEAD` as `<sha>` and go back to step 6. If it says `changed`, or a conflict was resolved, apply the [base-update](#base-update) test: a base update is re-proven and pushed as that paragraph says, then goes on through steps 5–8; anything else is `changed since approval`;
@@ -487,7 +513,7 @@ gh api "repos/$SLUG/pulls/<N>/comments" --paginate
 
 Someone who took the time to comment gets an answer, and an unresolved actionable thread blocks the merge regardless of who left it or whether anyone requested them. Run each finding through the same discipline Phase 3's loop uses — verify it before touching code, fix what holds, reply on the thread, resolve it; reply with the reason and resolve when it doesn't hold; leave it open and hand it up when it's a judgement call. This runs on every invocation, including the ones where the rest of this phase is skipped.
 
-**If `review-loop` is not installed** — the case Phase 3 handles — neither part of this phase's loop is available. The *always* branch above still runs; do it by hand, it is only the two reads plus the reply-and-resolve discipline. Skip the bot round and record it as not run; Phase 7 treats a missing on-record review as non-blocking. At Deliver to a level's review request (step 8), request the human directly: take the login from the `reviewers` knob, or the most frequent reviewer of recent merged PRs excluding the author, then `gh pr edit <N> --add-reviewer`.
+**If `review-loop` is not installed** — the case Phase 3 handles — neither part of this phase's loop is available. The *always* branch above still runs; do it by hand, it is only the two reads plus the reply-and-resolve discipline. Skip the bot round and record it as not run; Phase 7 treats a missing on-record review as non-blocking. Step 8's review request does not need it: it requests the first [review candidate](#review-candidates) with `gh pr edit` directly.
 
 **Conditionally: put a bot's review on the record.** Run this when the `## Skill profile` sets **`reviewer`**, or when the run carries `--bot-review`. Skip it when the profile sets nothing, or the run carries `--no-bot-review`. Skipping is the common case and is not a gap: Phase 3's review is recorded in the PR body, and Phase 7 requires it to have covered HEAD.
 
