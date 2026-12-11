@@ -162,6 +162,10 @@ The repo-agnostic skills (`deliver`, `review-loop`, `upstream-pr`, `bug-hunt`, `
 - **Human reviewers** — `reviewers`, offered in order as `Request review` moves on a PR that
   needs an approval, and requested when a Deliver click meets a missing approval the clicker
   can't bypass. Unset, candidates are derived from who reviews the repo's merged PRs.
+- **Review bypass** — not a profile knob: `reviewBypassAuthors` in the repo's
+  `.ai/agentic.config.json` lists the GitHub logins whose PRs merge without a peer's approval.
+  `deliver` offers no review moves for their PRs and merges them through the repo's merge path
+  (its queue, else an admin's click). Unset or empty: everyone's PR needs a review.
 - **Delivery levels** — not a knob: `deliver` reads them from the repo's workflows (else its
   `AGENTS.md`/README, else `merged`), and the owner's Deliver click is the only merge
   authorization. A leftover `ownerCanSelfMerge` key is ignored.
