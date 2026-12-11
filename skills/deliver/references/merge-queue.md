@@ -54,7 +54,7 @@ The queue's CI is a CI wait: hand it to one subagent on the host's cheapest mode
 On its reply:
 - `merged <oid>`: back to step 8 after the merge command: delete the remote branch, run Phase 7b, then step 9 with `<oid>` as the merge commit.
 - `waiting` after 10 runs (90 min): report `awaiting-queue`, `Now: waiting on the merge queue`, with what the queue's check says it waits on (read it as for `dequeued` below). The PR stays queued; a re-run resumes the wait.
-- `head <new>`: in-place queues update the branch themselves. Run same-change(`<sha>`, `<new>`): same change, wait again on `<new>`; changed, step 2.
+- `head <new>`: in-place queues update the branch themselves. Run same-change(`<sha>`, `<new>`): same change, wait again on `<new>`; changed, take it out of the queue first (Mergify: remove the enqueue label, then `@mergifyio dequeue`; GitHub: the `dequeuePullRequest` mutation), since a [base update](../SKILL.md#base-update) counts only once re-proven, then step 2.
 - `closed`: `blocked: closed while queued`.
 - `dequeued`: read why, from the queue check's text and the queue's latest PR comment:
   ```bash
