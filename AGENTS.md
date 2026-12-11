@@ -32,6 +32,17 @@ New skill? Also add a row to the README's skill table.
 
 After a new skill merges, offer to announce it in Slack #devs: one ask holding a Polish draft that says what the skill does, when to reach for it, and one example, plus how to get it (`claude plugin update fsh@fullstackhouse-skills`). Post only when the owner clicks.
 
+## A fix earns a scenario
+
+A `fix(<skill>)` PR for a skill the e2e harness models (`deliver` today) adds a scenario
+in `tests/e2e/scenarios/` with `fixedBy: '#<this PR>'`. It must fail on the code before the
+fix: paste the output of `node tests/e2e/run.mjs <name> --before-fix` in the PR body. A fix
+the fake can't model (a skill that writes a document, or opens a fork PR) says so in one
+line of the PR body instead. How to write one: [`tests/e2e/README.md`](./tests/e2e/README.md).
+
+To run the scenarios in CI, label the PR `e2e`. Each scenario costs ~$0.70 a run
+(measured, Opus; capped at $2), so leave the label off a typo fix.
+
 ## Client confidentiality
 
 Anything a skill publishes outside FSH — a PR to a repo we don't own, a public diff or

@@ -14,6 +14,11 @@ node tests/e2e/run.mjs needs-qa --keep      # keep the work dir: transcript, gh 
 node --test tests/e2e/lib/*.test.mjs        # the fake itself: no API key, a few seconds
 ```
 
+**In CI** (`.github/workflows/e2e.yml`): label a PR `e2e` and every scenario runs once,
+`--budget 2`, on each push while the label stays. The result lands in the job summary.
+`--before-fix` stays local. The workflow needs the `E2E_ANTHROPIC_API_KEY` secret: a dedicated
+key whose monthly spend limit bounds the cost.
+
 `--model` (default `opus`), `--budget` (USD cap per run, default 10) and `--timeout-min`
 (default 30) tune a run. Results land in `tests/e2e/.results/` (gitignored). A failed run
 keeps its work dir, and the runner prints where. Exit codes: 0 pass, 1 a check failed in
