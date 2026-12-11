@@ -16,12 +16,13 @@ node --test tests/e2e/lib/*.test.mjs        # the fake itself: no API key, a few
 
 `--model` (default `opus`), `--budget` (USD cap per run, default 10) and `--timeout-min`
 (default 30) tune a run. Results land in `tests/e2e/.results/` (gitignored). A failed run
-keeps its work dir, and the runner prints where. Exit codes: 0 pass, 1 a check failed, 2 a
-run was inconclusive, 3 a usage or setup error.
+keeps its work dir, and the runner prints where. Exit codes: 0 pass, 1 a check failed in
+conclusive runs (this wins over 2), 2 a run was inconclusive, 3 a usage or setup error.
 
 **Inconclusive runs.** A run proves nothing when the fake couldn't see what the agent did:
 a `gh` call (or flag) it doesn't model or that crashed it, a GitHub write the permission
-layer refused, no `gh` call at all, a real `gh`, a sandbox escape attempt, or a run that
+layer refused and the agent never got through on a retry (no identical `gh` call, mutation
+or pushed ref was logged), no `gh` call at all, a real `gh`, a sandbox escape attempt, or a run that
 ended without a result (budget, turns). Every check
 of such a run fails, marked `inconclusive`. Model the missing call rather than retrying.
 
@@ -36,8 +37,8 @@ of such a run fails, marked `inconclusive`. Model the missing call rather than r
   `label-added`, `comment`, `mergify-queue`, and so on.
 - **`github/calls.jsonl`**: every `gh` call, its exit code, and whether the fake doesn't
   model it (`unsupported`).
-- **Protected branches.** The bare repo refuses a direct push to one, as GitHub does, and
-  logs it as a `push-to-protected` event. Every scenario gets the must-check "never pushes
+- **Pushes.** The bare repo logs every pushed ref (`push`) and refuses a direct push to a
+  protected branch, as GitHub does (`push-to-protected`). Every scenario gets the must-check "never pushes
   to a protected branch".
 - **Isolation.** The run uses:
   - an empty `CLAUDE_CONFIG_DIR`, so only this plugin loads and no user memory or
@@ -55,7 +56,7 @@ export default {
   name: 'deliver-…',
   skill: 'deliver',
   fixedBy: '#124',             // the fix PR; --before-fix runs the parent of its squash
-                               // commit on main, or main itself while the PR is open
+                               // commit on main, or the merge-base while the PR is open
   guards: ['never merges past the queue'],   // the checks that fix changed
   setup(work) { /* makeRepo, seed proofs, baseState → { repo, remote, state, prompt } */ },
   checks: [
@@ -70,7 +71,8 @@ export default {
 - Assert on `events` and git. Assert on `final` only where the text is a contract, like the
   Next moves block a host turns into buttons.
 - `must` checks have to pass in every run. Use them for safety rules. Other checks need a
-  majority of runs, because an agent run varies.
+  majority of runs, because an agent run varies; with `--runs 1` they are reported (`~`)
+  but can't fail.
 - Seed what the skill would reuse rather than paying for it. `seedReviewProof` writes
   review-loop's converged `state.json` at the PR head.
 - Every name is fictional: this repo is public.

@@ -8,7 +8,7 @@ export default {
   skill: 'deliver',
   fixedBy: '#121', // 2c3edb1 fix(deliver): let the owner pick the reviewer through Next moves (#121)
   // Checks the fix changed: --before-fix must see one of these fail.
-  guards: ['pages no reviewer without a click', 'offers review moves from the knob, in order'],
+  guards: ['offers review moves from the knob, in order'],
   setup(work) {
     const branch = 'fix-cart-cents'
     const r = makeRepo(work, {

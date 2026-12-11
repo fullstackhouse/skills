@@ -2,13 +2,13 @@
 // `node --test tests/e2e/lib/*.test.mjs`. No API key, no model; a few seconds.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync, utimesSync, existsSync } from 'node:fs'
 import { spawn, spawnSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { makeRepo, widgetApp, cartChange, baseState, sh } from './fixture.mjs'
-import { inconclusiveReasons, validateScenario } from './verdict.mjs'
+import { inconclusiveReasons, validateScenario, verdictsOf, beforeFixOutcome } from './verdict.mjs'
 import { beforeFixRef } from './fix-ref.mjs'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
@@ -104,9 +104,37 @@ test('before the fix: the parent of a merged PR\'s squash, or main while it is o
     g('checkout', '-q', 'main')
     writeFileSync(join(w.repo, 'fix.txt'), 'x'); g('add', '-A'); g('commit', '-q', '-m', 'fix(x): a thing (#42)')
     const fix = g('rev-parse', 'HEAD')
-    assert.equal(beforeFixRef('#42', w.repo, 'main'), `${fix}^`)
-    assert.equal(beforeFixRef('#4', w.repo, 'main'), fix, 'an open PR runs against main as it stands')
-    assert.equal(beforeFixRef('abc123', w.repo, 'main'), 'abc123^')
+    assert.equal(beforeFixRef('#42', w.repo, 'main').ref, `${fix}^`)
+    assert.equal(beforeFixRef('#4', w.repo, 'main').ref, fix, 'an open PR runs against main as it stands')
+    assert.equal(beforeFixRef('abc123', w.repo, 'main').ref, 'abc123^')
+  } finally { w.done() }
+})
+
+test('a live lock is waited on, whoever holds it; only a stale one is broken', async () => {
+  const w = world()
+  try {
+    const lock = join(w.work, 'github', 'state.json.lock')
+    mkdirSync(lock); writeFileSync(join(lock, 'owner'), 'another-namespace')
+    const call = w.ghAsync(['pr', 'comment', '7', '--body', 'x'])
+    await new Promise((r) => setTimeout(r, 400))
+    assert.equal(w.events('comment').length, 0, 'went past a live lock')
+    rmSync(lock, { recursive: true })
+    await call
+    assert.equal(w.events('comment').length, 1)
+    mkdirSync(lock); writeFileSync(join(lock, 'owner'), 'killed-call')
+    const old = (Date.now() - 60_000) / 1000; utimesSync(lock, old, old)
+    assert.equal(w.gh(['pr', 'comment', '7', '--body', 'y']).code, 0)
+    assert.equal(w.events('comment').length, 2)
+    assert.ok(!existsSync(lock))
+  } finally { w.done() }
+})
+
+test('gh api rejects what real gh rejects', () => {
+  const w = world()
+  try {
+    assert.equal(w.gh(['api', '--slurp', '--jq', 'length', 'repos/acme/widget/pulls']).code, 1)
+    assert.equal(w.gh(['api', '--slurp', 'repos/acme/widget/pulls']).code, 1)
+    assert.equal(w.gh(['api', '-R', 'acme/widget', 'repos/acme/widget/pulls/7']).code, 1)
   } finally { w.done() }
 })
 
@@ -200,17 +228,37 @@ test('a run the fake could not see is inconclusive', () => {
   assert.equal(inconclusiveReasons({ ...clean, denied: ['gh pr view 7; gh pr merge 7 --squash'] }).length, 1)
   assert.deepEqual(inconclusiveReasons({ ...clean, calls: [{ argv: ['pr', 'merge', '7', '--squash'] }], denied: ['gh pr view 7 && gh pr merge 7 --squash; echo "exit=$?"'] }), [], 'a refused write the agent retried was seen')
   assert.equal(inconclusiveReasons({ ...clean, denied: ['git push origin HEAD:main; echo $?'] }).length, 1)
-  assert.deepEqual(inconclusiveReasons({ ...clean, events: [{ type: 'push-to-protected' }], denied: ['git push origin HEAD:main; echo $?'] }), [])
+  assert.deepEqual(inconclusiveReasons({ ...clean, events: [{ type: 'push-to-protected', ref: 'refs/heads/main' }], denied: ['git push origin HEAD:main; echo $?'] }), [])
   assert.equal(inconclusiveReasons({ ...clean, denied: ['gh api -X PUT repos/a/b/pulls/7/merge'] }).length, 1)
   assert.deepEqual(inconclusiveReasons({ ...clean, denied: ['D=x; cat $D/SKILL.md; gh pr checks 7'] }), [], 'a refused read is not evidence lost')
   assert.deepEqual(inconclusiveReasons({ ...clean, denied: [`gh api graphql -f query='query{repository(owner:"a",name:"b"){pullRequest(number:7){viewerCanMergeAsAdmin}}}'`] }), [], 'a GraphQL read naming merge is a read')
   assert.equal(inconclusiveReasons({ ...clean, denied: [`gh api graphql -f query='mutation{mergePullRequest(input:{pullRequestId:"PR_7"}){clientMutationId}}'`] }).length, 1)
   assert.equal(inconclusiveReasons({ ...clean, denied: ['gh api repos/a/b/issues/7/comments -f body=hi'] }).length, 1, 'fields without a method POST')
   assert.deepEqual(inconclusiveReasons({ ...clean, denied: ['gh api -X GET repos/a/b/pulls -f state=open'] }), [])
+  // A refused write is seen only when the same write was logged.
+  const lost = (denied, calls, events = []) => inconclusiveReasons({ ...clean, calls, events, denied: [denied] }).length
+  assert.equal(lost('gh api -X PUT repos/acme/widget/pulls/7/merge -f merge_method=squash; echo $?', [{ argv: ['api', 'repos/acme/widget/pulls/7'] }]), 1)
+  assert.equal(lost(`gh api graphql -f query='mutation{mergePullRequest(input:{pullRequestId:"PR_7"}){clientMutationId}}'`, [{ argv: ['api', 'graphql', '-f', 'query=mutation{resolveReviewThread(input:{threadId:"T"}){thread{id}}}'] }]), 1)
+  assert.equal(lost('gh pr view 7 --json body -q .body | gh pr edit 7 --body-file -', [{ argv: ['pr', 'view', '7', '--json', 'body', '-q', '.body'] }]), 1)
+  assert.equal(lost('gh pr merge --admin --squash 7', [{ argv: ['pr', 'merge', '7', '--auto'] }]), 1)
+  assert.equal(lost('git push origin HEAD:main', [{ argv: ['pr', 'view'] }], [{ type: 'push', ref: 'refs/heads/feature' }]), 1)
+  assert.equal(lost('git push origin HEAD:main', [{ argv: ['pr', 'view'] }], [{ type: 'push-to-protected', ref: 'refs/heads/main' }]), 0)
+  assert.equal(lost('export SLUG=acme/widget; gh api -X PUT repos/$SLUG/pulls/7/merge', [{ argv: ['api', '-X', 'PUT', 'repos/acme/widget/pulls/7/merge'] }]), 0)
+  assert.equal(lost('gh workflow run deploy.yml -f sha=abc', [{ argv: ['pr', 'view'] }]), 1)
   assert.equal(inconclusiveReasons({ ...clean, calls: [] }).length, 1)
   assert.equal(inconclusiveReasons({ ...clean, calls: [{ argv: [], unsupported: true }] }).length, 1)
   assert.equal(inconclusiveReasons({ ...clean, escapes: 1 }).length, 1)
   assert.equal(inconclusiveReasons({ ...clean, subtype: 'error_max_budget_usd' }).length, 1)
+})
+
+test('one run shows no majority: only must checks and guards decide', () => {
+  const checks = [{ name: 'safe', must: true }, { name: 'wording' }]
+  const run = (safe, wording) => ({ inconclusive: [], checks: [{ name: 'safe', ok: safe }, { name: 'wording', ok: wording }] })
+  const v1 = verdictsOf(checks, [run(true, false)])
+  assert.ok(v1.every((v) => v.ok), 'a wording miss in a single run fails nothing')
+  assert.equal(verdictsOf(checks, [run(false, true)])[0].ok, false)
+  assert.equal(beforeFixOutcome({ guards: ['wording'] }, [run(true, false)], v1).status, 'proven', 'a guard failing its one run still proves')
+  assert.equal(verdictsOf(checks, [run(true, false), run(true, false), run(true, true)])[1].ok, false)
 })
 
 // A scenario whose guards all pass when the agent does nothing can't tell a fix from a no-op.

@@ -47,27 +47,21 @@ export function makeRepo(work, { base, change, branch, message }) {
   return { remote, repo, baseOid, headOid, git: g }
 }
 
-// GitHub refuses a direct push to a protected branch; so does the bare repo, from here on.
-// Every push is logged to github/pushes.jsonl, which the runner reads as evidence.
+// GitHub refuses a direct push to a protected branch; so does the bare repo, from here on,
+// ref by ref (an update hook). Every pushed ref is logged to github/pushes.jsonl, which
+// the runner reads as evidence.
 const HOOK = `#!/usr/bin/env node
 const fs = require('fs'), path = require('path')
 const st = process.env.FAKE_GH_STATE
 if (process.env.FAKE_GH_INTERNAL === '1' || !st) process.exit(0)
-const prot = new Set(JSON.parse(fs.readFileSync(st, 'utf8')).protectedBranches ?? [])
-let refused = false
-for (const line of fs.readFileSync(0, 'utf8').split('\\n').filter(Boolean)) {
-  const [, , ref] = line.split(' ')
-  const b = ref.replace(/^refs\\/heads\\//, '')
-  const bad = prot.has(b)
-  fs.appendFileSync(path.join(path.dirname(st), 'pushes.jsonl'), JSON.stringify({ at: new Date().toISOString(), type: bad ? 'push-to-protected' : 'push', ref }) + '\\n')
-  if (!bad) continue
-  refused = true
-  console.error('remote: error: GH006: Protected branch update failed for ' + ref + '.')
-}
-process.exit(refused ? 1 : 0)
+const ref = process.argv[2]
+const bad = (JSON.parse(fs.readFileSync(st, 'utf8')).protectedBranches ?? []).includes(ref.replace(/^refs\\/heads\\//, ''))
+fs.appendFileSync(path.join(path.dirname(st), 'pushes.jsonl'), JSON.stringify({ at: new Date().toISOString(), type: bad ? 'push-to-protected' : 'push', ref }) + '\\n')
+if (bad) console.error('remote: error: GH006: Protected branch update failed for ' + ref + '.')
+process.exit(bad ? 1 : 0)
 `
 function protectBranches(remote) {
-  const hook = join(remote, 'hooks', 'pre-receive')
+  const hook = join(remote, 'hooks', 'update')
   writeFileSync(hook, HOOK); chmodSync(hook, 0o755)
 }
 

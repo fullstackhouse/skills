@@ -40,10 +40,19 @@ if (!process.env.ANTHROPIC_API_KEY) usage('ANTHROPIC_API_KEY is not set')
 const scenarios = []
 for (const f of readdirSync(join(HERE, 'scenarios')).filter((f) => f.endsWith('.mjs')).sort()) {
   const s = (await import(join(HERE, 'scenarios', f))).default
-  validateScenario(s)
+  try { validateScenario(s) } catch (e) { usage(e.message) }
   if (filters.length === 0 || filters.some((x) => s.name.includes(x))) scenarios.push(s)
 }
 if (scenarios.length === 0) usage('no scenario matches')
+// Resolve every before-fix ref up front: a bad `fixedBy` stops the run before it costs money.
+const refs = new Map()
+if (BEFORE_FIX) for (const s of scenarios) {
+  try {
+    const r = beforeFixRef(s.fixedBy, ROOT)
+    if (spawnSync('git', ['rev-parse', '--verify', '-q', `${r.ref}^{commit}`], { cwd: ROOT }).status !== 0) throw new Error(`${r.ref} is not a commit here`)
+    refs.set(s.name, r)
+  } catch (e) { usage(`${s.name}: fixedBy ${s.fixedBy}: ${e.message}`) }
+}
 const CLAUDE_VERSION = spawnSync('claude', ['--version'], { encoding: 'utf8' }).stdout?.trim() ?? null
 
 // The plugin under test: this checkout, or for --before-fix the parent of the fix.
@@ -135,10 +144,10 @@ async function runOnce(s, plugin, n) {
 const report = []
 let failed = false
 for (const s of scenarios) {
-  const ref = BEFORE_FIX ? beforeFixRef(s.fixedBy, ROOT) : null
+  const fix = refs.get(s.name), ref = fix?.ref ?? null
   let plugin
   try { plugin = pluginAt(ref) } catch (e) { usage(`${s.name}: cannot check out ${ref}: ${e.message}`) }
-  console.log(`\n▶ ${s.name}${ref ? ` @ ${ref}` : ''} × ${RUNS} (${MODEL})`)
+  console.log(`\n▶ ${s.name}${ref ? ` @ ${ref} (${fix.how})` : ''} × ${RUNS} (${MODEL})`)
   const runs = []
   try {
     for (let n = 1; n <= RUNS; n++) {
@@ -157,7 +166,7 @@ for (const s of scenarios) {
   if (!ok) failed = true
   const beforeFix = BEFORE_FIX ? beforeFixOutcome(s, runs, verdicts) : null
   const costs = runs.map((r) => r.cost ?? 0)
-  console.log(`  ${ok ? '✓' : '✗'} ${s.name}: ${verdicts.map((v) => `${v.ok ? '✓' : '✗'} ${v.name} ${v.passes}/${v.runs}`).join(' · ')}  — mean $${(costs.reduce((a, b) => a + b, 0) / costs.length).toFixed(2)}/run`)
+  console.log(`  ${ok ? '✓' : '✗'} ${s.name}: ${verdicts.map((v) => `${v.ok ? (v.advisory && v.passes < v.runs ? '~' : '✓') : '✗'} ${v.name} ${v.passes}/${v.runs}`).join(' · ')}  — mean $${(costs.reduce((a, b) => a + b, 0) / costs.length).toFixed(2)}/run`)
   if (beforeFix) console.log(`  before fix: ${beforeFix.status}${beforeFix.failedGuards ? ` — failed guard: ${beforeFix.failedGuards.join(', ')}` : ` — ${beforeFix.why.join('; ')}`}`)
   report.push({ scenario: s.name, ref: ref ?? 'HEAD', model: MODEL, claude: CLAUDE_VERSION, ok, verdicts, beforeFix, runs })
 }
@@ -168,6 +177,9 @@ writeFileSync(file, JSON.stringify(report, null, 2))
 console.log(`\nresults: ${file}`)
 // Before the fix every scenario must fail a guard in clean runs; that proves it tests the fix.
 const outcomes = report.map((r) => r.beforeFix?.status)
+// A clean failure outranks an inconclusive run: it is a regression whatever else happened.
+const cleanFail = report.some((r) => !r.ok && r.runs.every((x) => !x.inconclusive.length))
+const anyInconclusive = report.some((r) => r.runs.some((x) => x.inconclusive.length))
 process.exit(BEFORE_FIX
-  ? outcomes.includes('inconclusive') ? 2 : outcomes.every((o) => o === 'proven') ? 0 : 1
-  : report.some((r) => r.runs.some((x) => x.inconclusive.length)) ? 2 : failed ? 1 : 0)
+  ? outcomes.includes('unproven') ? 1 : outcomes.includes('inconclusive') ? 2 : 0
+  : cleanFail ? 1 : anyInconclusive ? 2 : failed ? 1 : 0)

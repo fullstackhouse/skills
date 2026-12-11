@@ -10,6 +10,7 @@
 
 import { appendFileSync, readFileSync, renameSync, writeFileSync, mkdtempSync, mkdirSync, rmSync, statSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
+import { randomUUID } from 'node:crypto'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { resolveGraphql, Unsupported } from './graphql.mjs'
@@ -28,20 +29,19 @@ const notFound = () => { throw new Exit(1, 'gh: Not Found (HTTP 404)', { status:
 
 // One call at a time. The agent runs Bash calls in parallel, and an unlocked
 // read-modify-write of state.json drops events — the evidence a "never X" check reads.
-// The lock records its owner, so only the owner releases it and only a dead owner's lock
-// is broken. Nothing blocks while holding it: stdin is read before it is taken.
-const LOCK = `${STATE}.lock`, OWNER = join(LOCK, 'owner')
+// The lock holds a random token, so only its owner releases it. A holder works for well
+// under a second and never blocks (stdin is read before the lock is taken), so a lock older
+// than STALE_MS belongs to a killed call and is broken. Pids can't tell: the Linux sandbox
+// gives each Bash call its own pid namespace.
+const LOCK = `${STATE}.lock`, OWNER = join(LOCK, 'owner'), TOKEN = randomUUID(), STALE_MS = 15_000
 const sleep = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms)
-const alive = (pid) => { try { process.kill(pid, 0); return true } catch (e) { return e.code === 'EPERM' } }
 function lock() {
   for (;;) {
-    try { mkdirSync(LOCK); writeFileSync(OWNER, String(process.pid)); return } catch (e) {
+    try { mkdirSync(LOCK); writeFileSync(OWNER, TOKEN); return } catch (e) {
       if (e.code !== 'EEXIST') throw e
       try {
-        const owner = Number(readFileSync(OWNER, 'utf8'))
-        const age = Date.now() - statSync(LOCK).mtimeMs
-        if ((owner && !alive(owner)) || age > 120_000) {
-          const dead = `${LOCK}.dead.${process.pid}`
+        if (Date.now() - statSync(LOCK).mtimeMs > STALE_MS) {
+          const dead = `${LOCK}.dead.${TOKEN}`
           renameSync(LOCK, dead); rmSync(dead, { recursive: true, force: true })
         }
       } catch {}
@@ -50,7 +50,7 @@ function lock() {
   }
 }
 function unlock() {
-  try { if (Number(readFileSync(OWNER, 'utf8')) === process.pid) rmSync(LOCK, { recursive: true, force: true }) } catch {}
+  try { if (readFileSync(OWNER, 'utf8') === TOKEN) rmSync(LOCK, { recursive: true, force: true }) } catch {}
 }
 const STDIN = argv.some((a, i) => (a === '-' && ['--body-file', '-F', '--input'].includes(argv[i - 1])) || /^--(body-file|input)=-$/.test(a) || /=@-$/.test(a))
   ? readFileSync(0, 'utf8') : null
@@ -114,6 +114,7 @@ function parse(args, command) {
     if (a.startsWith('--') && a.includes('=')) { const k = a.slice(0, a.indexOf('=')); if (!longs.has(k)) unsupported(`${command} ${k}`); push(k, a.slice(a.indexOf('=') + 1)); continue }
     if (a.startsWith('-') && a !== '-') {
       const k = a.startsWith('--') ? a : shorts[a]
+      if (command === 'api' && k === '--repo') fail(`unknown shorthand flag: 'R' in -R`)
       if (!k || !longs.has(k)) unsupported(`${command} ${a}`)
       if (BOOL.has(k)) { flags[k] = true; continue }
       push(k, args[++i])
@@ -389,6 +390,9 @@ function cmdRun([sub, ...rest]) {
 
 function cmdApi(rest) {
   const { pos, flags } = parse(rest, 'api')
+  // As gh: --slurp needs --paginate and can't take --jq.
+  if (flags['--slurp'] && !flags['--paginate']) fail('`--paginate` required when passing `--slurp`')
+  if (flags['--slurp'] && flags['--jq']) fail('the `--slurp` option is not supported with `--jq` or `--template`')
   const [owner0, name0] = slug().split('/')
   // gh fills these placeholders from the current repo.
   const path = (pos[0] ?? '').replace(/^\//, '').replace(/^https:\/\/api\.github\.com\//, '')
