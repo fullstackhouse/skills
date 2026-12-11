@@ -77,6 +77,8 @@ A **level** is how far a change has gone. `ready` is built in and always first: 
 
 **Proof.** A level is reached when its workflow run succeeded for the merge commit, or for a later commit on the default branch that contains it (`git merge-base --is-ancestor <merge> <run headSha>`), since a later push deploys the merge too. For a dispatched level, `headSha` is the branch the run started on, not the input, so only a run this session dispatched for the merge commit, or one whose `displayTitle` names a commit that contains it, is proof. Otherwise dispatch it again: a repeated deploy of the same commit costs a run, a promotion skipped on a guess ships nothing.
 
+A level that publishes a release (named `released`, or its workflow pushes a tag or creates a GitHub release) is proved only by a release tag that contains the merge: `git fetch --tags origin && git tag --contains <merge>`, keeping tags of the form the workflow creates (e.g. `v*`). Never by a run's `headSha`: a `workflow_run` release reports the commit that triggered it, which need not be the one it released. Casteo's `release.yml` succeeded with `headSha` at a merge yet released the commit before it; the merge first shipped two releases later. Name the tag in the report. Every other level is proved by its run, as above.
+
 Worked readings: a dev deploy on push, a staging deploy on `workflow_run` of it, and a prod deploy dispatched with a `sha` input give `dev` → `staging` → `prod`. Dev and prod deploys that both run on push give one level, `prod`: merging reaches both. A release workflow on `workflow_run` of CI gives `released`. A path-filtered push deploy of a side service (`paths: apps/<service>/**`) is part of the merge level only for a PR that touches those paths. A workflow that doesn't fit these rules can be misread; that is why the Next moves list the levels read and where each came from. The fix for a wrong read is the workflow or a sentence in `AGENTS.md`, not a setting.
 
 ## Proof
@@ -261,6 +263,8 @@ It compares `git patch-id --verbatim` of `git diff <merge-base>..<head>` for eac
    - **The merge level:** wait for each of its workflows' runs for the merge commit: `gh run list --workflow <file> --commit <merge> --json databaseId,status,conclusion`, then `gh run watch <id> --exit-status`, through **Waiting on CI**. `merged` has nothing to wait for.
    - **A level that follows:** its run starts by itself; find it with `gh run list --workflow <file> --event workflow_run --json databaseId,headSha,status,conclusion` and wait the same way.
    - **A dispatched level:** `gh workflow run <file> --ref <release target> -f <input>=<merge>`, find the run that dispatch started (`gh run list --workflow <file> --event workflow_dispatch --limit 5 --json databaseId,createdAt`), and wait for it.
+
+   For a release level, a succeeded run is not enough: check its [tag proof](#levels). While no tag contains the merge, wait for the workflow's next run and check again; with no run queued or running, report `blocked: released: no release tag contains <merge> (latest <tag>)`.
 
    A failed run is `blocked: <level> failed: <run url>`; never re-run a deploy on your own. After each level, refresh the [Next moves](#next-moves). When `<level>` is reached (for `merged`, as soon as step 8 shows `MERGED`), go to step 10: a successful delivery ends with the block too.
 10. **Report** one of:
