@@ -64,3 +64,15 @@ On its reply:
   A failed check (`checks-failed`) is red CI on the latest base: Phase 6 fixes it, then step 2 and step 6, then enqueue again. An interrupted or timed-out check (`checks-interrupted`, `checks-timeout`): requeue once: remove the dequeued label, then `@mergifyio queue` (GitHub: `gh pr merge` again). A conflict: update the branch as step 8's `DIRTY` does, then enqueue again. Anything else, or a second dequeue: `blocked: dequeued: <reason>`.
 
 Never merge a dequeued PR directly to get it through.
+
+## Stacks
+
+Mergify queues a stack as a unit: `@mergifyio queue` on the top member queues every member below it, none enters until all meet their `queue_conditions`, and they land bottom-up. It recognizes a chain only when each member's base is the previous member's head branch, each member above the bottom carries `Depends-On: #<previous>` in its body (deliver's Phase 5 writes it), and every head branch is in this repo; a GitHub-native stack (gh-stack) needs no marker. GitHub's merge queue has no stacks: there, and without a queue, a train lands bottom-up, one `deliver --pr <N> --to <level> --parent …` per member.
+
+A **train** is one owner approval covering several PRs: overnight's train move, or a message naming them. When stacked members of a train form a Mergify stack, deliver lands that chain with one queue command instead of one merge per member:
+
+1. **Prove every member**, bottom-up, through steps 1–7 of [Deliver to a level](../SKILL.md#deliver-to-a-level), with two changes: step 4 neither waits for the parent to merge nor rebases (each member stays on its parent's branch, and `--parent-head` must still be the parent's head or an ancestor of it), and nothing merges. Each member ends `ready` with the train's labels on it: `qa-approved` where step 7 applies, and the enqueue label where the repo uses one. A member that does not stops the members above it; queue the highest member that did, since a member pulls in only what is below it.
+2. **Queue the top member once:** `gh pr comment <top> --body "@mergifyio queue"`. Until every member meets its conditions, its check reads *Waiting for the rest of the stack*.
+3. **Wait** on the top member as [Wait](#wait) says. `merged` there means the chain landed: confirm each member is `MERGED` (`gh pr view <N> --json state,mergeCommit`), delete each head branch, run Phase 7b per member, then step 9 with the top member's merge commit, which contains the rest.
+
+Whether Mergify lands the stack as one merge or one member at a time depends on its queue rule (`merge_method`, `commit_message_format`, `commit_message_template`, `batch_size`); rely on neither. A member landed alone leaves its pre-squash commits in the branches above it, so the next one can be dequeued for a conflict, taking every member above it out too. Then rebase the lowest remaining member with rebase-and-prove(`<landed member's head>`, `<base>`), each one above it with rebase-and-prove(`<its parent's old head>`, `<its parent's head branch>`), and queue the top again. Read any other dequeue as for a single PR.
