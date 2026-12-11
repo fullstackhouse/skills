@@ -1,0 +1,4 @@
+#!/bin/bash
+# The fake gh every scenario puts first on PATH. See ../lib/fake-gh.mjs.
+set -euo pipefail
+exec node "$(dirname "$0")/../lib/fake-gh.mjs" "$@"
