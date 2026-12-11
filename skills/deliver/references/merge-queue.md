@@ -21,7 +21,7 @@ gh api "repos/$SLUG/rules/branches/<baseRefName>" --jq '[.[] | select(.type == "
 
 ## Enqueue
 
-Only after steps 1–7 pass on `<sha>`: the queue adds a test on the latest base, it replaces none of deliver's gates (hard stops, QA sign-off, CI green on the head, the review proof). In step 8, `DIRTY` is first updated as step 8 says (a conflict needs a [base update](../SKILL.md#base-update) before any queue can test it), and `BLOCKED` with `REVIEW_REQUIRED` takes the non-admin path (request reviewers, `awaiting-review`); everything else, `BEHIND` included, enqueues without updating the branch. The queue tests on the latest base, so bringing the branch up to date first only spends a CI run.
+Only after steps 1–7 pass on `<sha>`: the queue adds a test on the latest base, it replaces none of deliver's gates (hard stops, QA sign-off, CI green on the head, the review proof). In step 8, `DIRTY` is first updated as step 8 says (a conflict needs a [base update](../SKILL.md#base-update) before any queue can test it), and `BLOCKED` with `REVIEW_REQUIRED` takes step 8's non-admin branches (a review already requested: request no one else, `awaiting-review`; none requested: request the first review candidate, `awaiting-review`); everything else, `BEHIND` included, enqueues without updating the branch. The queue tests on the latest base, so bringing the branch up to date first only spends a CI run.
 
 **Already queued** (the enqueue label is on, Mergify's `queued` label or "Mergify Merge Queue" check says so, or GitHub's `isInMergeQueue` is true): skip to [Wait](#wait). A re-run resumes there.
 
