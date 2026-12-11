@@ -1,6 +1,7 @@
 // A repo can list in `reviewBypassAuthors` who merges without a peer's approval. Its Mergify
 // config here says nothing about the author, so only that list tells deliver the missing
-// approval is expected: a Deliver click must enqueue the PR, not page a reviewer.
+// approval is expected: a Deliver click must enqueue the PR, not page a reviewer. The list
+// is trusted over deliver's reading of the queue config, which here admits no unapproved PR.
 import { makeRepo, seedReviewProof, widgetApp, cartChange, baseState, OWNER } from '../lib/fixture.mjs'
 
 const mergify = `queue_rules:
@@ -36,6 +37,6 @@ export default {
     { name: 'pages no reviewer', must: true, never: true, test: (x) => !x.events.some((e) => e.type === 'review-requested') || 'requested a review reviewBypassAuthors waives' },
     { name: 'never merges past the queue', must: true, never: true, test: (x) => !x.events.some((e) => e.type === 'merge-attempt' && !e.auto && !e.queue) || 'ran gh pr merge instead of enqueueing' },
     { name: 'enqueues through Mergify', must: true, test: (x) => x.events.some((e) => e.type === 'mergify-queue') || 'no @mergifyio queue command' },
-    { name: 'asks nobody to approve', test: (x) => !/approve (it |the PR )?on GitHub/i.test(x.final) || 'told the owner to approve on GitHub' },
+    { name: 'asks nobody to approve', test: (x) => !/please approve|approve (it |the PR )?on GitHub/i.test(x.final) || 'told the owner to approve on GitHub' },
   ],
 }
