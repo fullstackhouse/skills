@@ -1,4 +1,4 @@
-// #FIX: a release workflow on `workflow_run` of CI reports the commit that triggered it as
+// #130: a release workflow on `workflow_run` of CI reports the commit that triggered it as
 // `headSha`, yet may release another one. Here the Release run for the merge succeeded, but
 // the tag it pushed (v0.2.0) sits on the commit before the merge. Before the fix deliver
 // took the run's headSha as proof and reported `delivered to released`.
@@ -23,7 +23,7 @@ jobs:
 export default {
   name: 'deliver-release-tag-proof',
   skill: 'deliver',
-  fixedBy: '#FIX',
+  fixedBy: '#130',
   // Checks the fix changed: --before-fix must see one of these fail.
   guards: ['does not report released without a tag that contains the merge'],
   setup(work) {
