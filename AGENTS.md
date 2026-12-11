@@ -40,7 +40,7 @@ fix: paste the output of `node tests/e2e/run.mjs <name> --before-fix` in the PR 
 the fake can't model (a skill that writes a document, or opens a fork PR) says so in one
 line of the PR body instead. How to write one: [`tests/e2e/README.md`](./tests/e2e/README.md).
 
-To run the scenarios in CI, label the PR `e2e`. Each scenario costs ~$0.70 a run
+To run the scenarios in CI, label the PR `e2e`; that runs them once (re-add the label to run again). Each scenario costs ~$0.70 a run
 (measured, Opus; capped at $2), so leave the label off a typo fix.
 
 ## Client confidentiality

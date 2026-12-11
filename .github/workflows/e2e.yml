@@ -1,15 +1,16 @@
 name: e2e
 
 # Runs the skill scenarios in tests/e2e against a real headless Claude Code.
-# Each run costs money, so it runs only on PRs labelled `e2e` (applying a label
-# takes write access) and on manual dispatch. PR code runs with the key, so:
+# Each run costs money, so it runs only on demand: once each time a PR gets the
+# `e2e` label (applying a label takes write access; pushes never start it), and on
+# manual dispatch. PR code runs with the key, so:
 # never pull_request_target, same-repo PRs only, read-only token, and no work
 # dirs or transcripts uploaded. It uses the org's ANTHROPIC_API_KEY. See SPEC-057
 # (fsh-monorepo), step 3.
 
 on:
   pull_request:
-    types: [labeled, synchronize]
+    types: [labeled]
     paths:
       - "skills/**"
       - "tests/e2e/**"
@@ -29,8 +30,7 @@ jobs:
     if: >-
       github.event_name == 'workflow_dispatch' ||
       (github.event.pull_request.head.repo.full_name == github.repository &&
-       ((github.event.action == 'labeled' && github.event.label.name == 'e2e') ||
-        (github.event.action == 'synchronize' && contains(github.event.pull_request.labels.*.name, 'e2e'))))
+       github.event.label.name == 'e2e')
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     # On the job, not the workflow: a run started by some other label skips this job and
