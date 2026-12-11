@@ -21,9 +21,14 @@ gh api "repos/$SLUG/rules/branches/<baseRefName>" --jq '[.[] | select(.type == "
 
 ## Enqueue
 
-Only after steps 1–7 pass on `<sha>`: the queue adds a test on the latest base, it replaces none of deliver's gates (hard stops, QA sign-off, CI green on the head, the review proof). In step 8, `DIRTY` is first updated as step 8 says (a conflict needs a [base update](../SKILL.md#update-after-approval) before any queue can test it), and `BLOCKED` with `REVIEW_REQUIRED` takes step 8's non-admin branches (a review already requested: request no one else, `awaiting-review`; none requested: request the first review candidate, `awaiting-review`); everything else, `BEHIND` included, enqueues without updating the branch. The queue tests on the latest base, so bringing the branch up to date first only spends a CI run.
+Only after steps 1–7 pass on `<sha>`: the queue adds a test on the latest base, it replaces none of deliver's gates (hard stops, QA sign-off, CI green on the head, the review proof). In step 8, `DIRTY` is first updated as step 8 says (a conflict needs a [base update](../SKILL.md#update-after-approval) before any queue can test it), and `BLOCKED` with `REVIEW_REQUIRED` takes step 8's non-admin branches (a review already requested: request no one else, `awaiting-review`; none requested: request the first review candidate, `awaiting-review`) unless Mergify [queues it unapproved](#unapproved), which enqueues it and requests no one; everything else, `BEHIND` included, enqueues without updating the branch. The queue tests on the latest base, so bringing the branch up to date first only spends a CI run.
 
-**Already queued** (the enqueue label is on, Mergify's queued label (`merge_queue.queued_label` in the config, default `queued`) or "Mergify Merge Queue" check says so, or GitHub's `isInMergeQueue` is true): skip to [Wait](#wait). A re-run resumes there.
+<a id="already-queued"></a>**Already queued**: skip to [Wait](#wait); a re-run resumes there. Read it from the queue, never from a trigger label, which a PR can carry while other conditions keep it out:
+- Mergify: its queued label is on (`merge_queue.queued_label`, default `queued`; `null` sets none), or the "Mergify Merge Queue" check's title is `In merge queue` or `Running merge queue checks`.
+- <a id="github-state"></a>GitHub: `isInMergeQueue` is true. `gh pr view` has no such field; read it with GraphQL, as `scripts/queue-wait.sh` does:
+  ```bash
+  gh api graphql -f query='query($o:String!,$n:String!,$p:Int!){repository(owner:$o,name:$n){pullRequest(number:$p){id isInMergeQueue autoMergeRequest{enabledAt}}}}' -f o=<owner> -f n=<repo> -F p=<N>
+  ```
 
 **The `enqueue` role is set:** `<X>` is that label; add it as below, whichever queue runs.
 
@@ -32,21 +37,31 @@ Only after steps 1–7 pass on `<sha>`: the queue adds a test on the latest base
 2. a `pull_request_rules` entry with a `queue` action whose `conditions` hold `label = <X>`;
 3. neither: the `@mergifyio queue` command.
 
+<a id="label-free"></a>**Label-free auto-queue:** `auto_merge_conditions` is `true`, or it or a `queue` action's `conditions` can match with no label on the PR (no `label` condition, or one only inside an `or:` beside others). Mergify queues such a PR on its own, and re-queues it after a push while the conditions match, so [Disarm](../SKILL.md#disarm) fails closed before a push.
+
+<a id="unapproved"></a>**Mergify queues it unapproved** when the config admits the PR without an approval at both gates:
+- a queue rule's `queue_conditions` hold no approval condition (`github-review-decision = APPROVED`, `#approved-reviews-by>=…`), or each sits in an `or:` beside `author = <the PR's author>`;
+- the trigger: the label's `auto_merge_conditions` hold no approval condition, or `commands_restrictions.queue` admits the account deliver comments as (`gh api user --jq .login`), e.g. through `sender = <login>` beside the approval in an `or:`. Unset, it admits anyone with `sender-permission >= write`.
+
 Other conditions beside the label must hold too; Mergify's check run names any that don't. Remove a `dequeued` label left by an earlier attempt (`merge_queue.dequeued_label`, default `dequeued`), then:
 
 ```bash
 "${CLAUDE_SKILL_DIR}/scripts/add-label.sh" "$SLUG" <N> <X>   # role or 1–2; e.g. auto_merge_conditions: [label = queue] → queue
-gh pr comment <N> --body "@mergifyio queue"                    # 3, or after the label when the last command was a dequeue
+gh pr comment <N> --body "@mergifyio queue"                    # 3, or after the label as below
 ```
 
-<a id="queue-command"></a>**Queue command in force:** the last `@mergifyio queue` or `dequeue` comment on the PR is a `queue`. It holds the PR in the queue, or pending until it matches the queue's conditions, until a `dequeue` cancels it:
+Post the command after the label too when:
+- the [last queue command](#last-queue-command) was a `dequeue`: a PR the command dequeued never rejoins the queue on its own, label or not;
+- the label's `auto_merge_conditions` need a condition the PR lacks, such as an approval on a PR Mergify [queues unapproved](#unapproved). The label alone then queues nothing; the command does, once `queue_conditions` match.
+
+<a id="last-queue-command"></a>**Last queue command:** the last `queue` or `dequeue` command among the PR's comments. Mergify reads a command only at the start of a comment, `@Mergifyio` or `@Mergify` in any case, one space before the name:
 
 ```bash
-gh pr view <N> --json comments --jq '[.comments[].body | select(test("^\\s*@mergifyio\\s+(de|re)?queue\\b"; "i")) | test("^\\s*@mergifyio\\s+dequeue\\b"; "i")] | last'
-# false: a queue command is in force; true: the last command was a dequeue; null: none
+gh pr view <N> --json comments --jq '[.comments[].body | select(test("^@mergify(io)? (de|re)?queue\\b"; "i")) | test("^@mergify(io)? dequeue\\b"; "i")] | last'
+# false: a queue; true: a dequeue; null: none
 ```
 
-When it prints `true`, post `@mergifyio queue` after adding the label too: a PR the command dequeued never rejoins the queue on its own, label or not. That also re-queues a PR first queued by label and command together, such as an owner's unapproved PR whose label conditions need an approval while the command's restrictions let him queue it.
+A `queue` there may no longer hold the PR: a push by anyone but Mergify cancels a pending command, or takes a queued PR out.
 
 `missing <X>` (the repo has no such label) is `blocked: enqueue label <X> missing`, not a label to create.
 
