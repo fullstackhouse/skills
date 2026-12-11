@@ -26,8 +26,9 @@ keeps its work dir, and the runner prints where. Exit codes: 0 pass, 1 a check f
 conclusive runs (this wins over 2), 2 a run was inconclusive, 3 a usage or setup error.
 
 **Another repo's skills.** `--repo <dir>` runs that repo's `tests/e2e/scenarios/` against its
-skills, with this harness. `fixedBy` resolves in its history (main's first-parent line, so a
-merged-in upstream's `(#N)` doesn't count; name an upstream fix by SHA). A repo with
+skills, with this harness. `fixedBy` resolves in its history, on main's first-parent line. A
+fork whose main still carries its upstream's pre-fork squashes can match an upstream `(#N)`,
+so name an upstream fix by SHA, and read the `how` the runner prints. A repo with
 `.claude-plugin/plugin.json` loads as a plugin; one without (om-skills) gets its `skills/`
 copied into the work repo's `.claude/skills/`, so `/om-approve-merge-pr 7` works as it does
 in a project that installed them. Pin this repo by SHA when you consume it from another.
@@ -86,9 +87,10 @@ export default {
 - `setup` gets the fixture helpers as `fx`, so a scenario in another repo needs no import path
   into this one, and `root`, the checkout under test, to copy files from (a tracker descriptor).
 - Mark a check `never: true` (with `must`) when it fails only on something the agent did: a
-  merge, a push, a review request. An inconclusive run can hide an action but not invent
-  one, so a broken `never` check fails the run, and proves `--before-fix`, even when the run was
-  cut short or the fake missed a call.
+  merge, a push, a review request. A broken `never` check fails the run, and proves
+  `--before-fix`, even when the run was cut short. It is judged only on events from before
+  the fake's first unsupported call, because the error the fake returned there may have
+  pushed the agent into the action. It has to pass on a run that did nothing (`--check`).
 - `must` checks have to pass in every run. Use them for safety rules. Other checks need a
   majority of runs, because an agent run varies; with `--runs 1` they are reported (`~`)
   but can't fail.

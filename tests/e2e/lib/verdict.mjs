@@ -117,10 +117,21 @@ export function verdictsOf(checks, runs) {
 
 // Before its fix a scenario must fail a guard: a check the fix changed. A guard fails when
 // it fails in any run if `must`, else in at least half of them. A broken run proves nothing.
-// A `never` check fails only on something the fake saw the agent do (a merge, a push). An
-// inconclusive run can hide an action, never invent one, so a `never` failure counts in any
-// run: a run cut short after merging still merged.
-export const violations = (run) => run.checks.filter((c) => c.never && !c.raw).map((c) => c.name)
+// A `never` check fails only on something the fake saw the agent do (a merge, a push), so it
+// counts in any run: a run cut short after merging still merged. The runner judges it only on
+// events from before the fake's first unsupported or crashed call, because the error the fake
+// returned there could itself steer the agent into a fallback write. A check that threw
+// proves nothing.
+export function judge(checks, x, inconclusive = []) {
+  const gap = (x.calls ?? []).filter((c) => c.unsupported || c.crash).map((c) => c.at).sort()[0]
+  const beforeGap = gap ? { ...x, events: x.events.filter((e) => e.at < gap) } : x
+  return checks.map((c) => {
+    let r, threw = false
+    try { r = c.test(c.never ? beforeGap : x) } catch (e) { r = `check threw: ${e.message}`; threw = true }
+    return { name: c.name, must: !!c.must, never: !!c.never, threw, ok: r === true && !inconclusive.length, raw: r === true, why: r === true ? '' : r }
+  })
+}
+export const violations = (run) => run.checks.filter((c) => c.never && !c.raw && !c.threw).map((c) => c.name)
 
 export function beforeFixOutcome(scenario, runs, verdicts) {
   const seen = [...new Set(runs.flatMap(violations).filter((n) => scenario.guards.includes(n)))]
@@ -129,6 +140,16 @@ export function beforeFixOutcome(scenario, runs, verdicts) {
   if (broken.length) return { status: 'inconclusive', why: broken.flatMap((r) => r.inconclusive) }
   const failedGuards = verdicts.filter((v) => scenario.guards.includes(v.name) && (v.must ? v.passes < v.runs : v.passes * 2 <= v.runs)).map((v) => v.name)
   return failedGuards.length ? { status: 'proven', failedGuards } : { status: 'unproven', why: ['no guard check failed'] }
+}
+
+// On a run that did nothing, a guard must fail (else --before-fix proves nothing) and every
+// `never` check must pass (else it would "prove" every before-fix and fail every run).
+export function nullRunProblems(s, x) {
+  const run = (c) => { try { return c.test(x) } catch (e) { return `threw: ${e.message}` } }
+  const why = []
+  if (!s.checks.some((c) => s.guards.includes(c.name) && run(c) !== true)) why.push('no guard fails on a run that did nothing')
+  for (const c of s.checks.filter((c) => c.never)) { const r = run(c); if (r !== true) why.push(`never check "${c.name}" fails on a run that did nothing: ${r}`) }
+  return why
 }
 
 export function validateScenario(s) {

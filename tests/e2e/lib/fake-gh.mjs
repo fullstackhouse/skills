@@ -214,7 +214,7 @@ function live(pr) {
     reviewThreads: pr.reviewThreads ?? [],
     files: pr.files ?? [],
     assignees: (pr.assignees ?? []).map((login) => ({ login })),
-    headRepositoryOwner: { login: slug().split('/')[0] }, headRepository: { name: slug().split('/')[1] },
+    headRepositoryOwner: pr.headRepositoryOwner ?? { login: slug().split('/')[0] }, headRepository: pr.headRepository ?? { name: slug().split('/')[1] },
     createdAt: pr.createdAt ?? '2026-12-01T09:00:00Z',
     commits: pr.commits ?? commitsOf(pr.baseRefName, head),
     mergeCommit: pr.mergeCommit ?? null,
@@ -222,6 +222,17 @@ function live(pr) {
     baseRefOid: refOid(pr.baseRefName),
   }
 }
+// A PR's issue events: those the scenario seeds as `issueEvents` ({ event: 'labeled', label:
+// { name }, actor: { login }, created_at }), then the label and assignee changes of this run.
+function issueEvents(n) {
+  const kind = { 'label-added': 'labeled', 'label-removed': 'unlabeled', assigned: 'assigned', unassigned: 'unassigned' }
+  const run = (state.events ?? []).filter((e) => String(e.pr) === String(n) && kind[e.type]).map((e) => ({
+    event: kind[e.type], actor: { login: state.viewer }, created_at: e.at,
+    ...(e.label ? { label: { name: e.label } } : { assignee: { login: e.login } }),
+  }))
+  return [...(prOf(n).issueEvents ?? []), ...run]
+}
+
 // A PR's commits, as `gh pr view --json commits` lists them: what the head adds over its base.
 function commitsOf(base, head) {
   const r = spawnSync('git', ['log', '--reverse', '--format=%H%x1f%s%x1f%cI%x1f%an%x1f%ae', `refs/heads/${base}..${head}`], { cwd: REMOTE, encoding: 'utf8' })
@@ -479,7 +490,7 @@ function cmdApi(rest) {
   if ((m = rest2.match(/^(?:issues|pulls)\/(\d+)\/comments$/))) {
     const pr = prOf(m[1])
     if (method === 'POST') { addComment(pr, fields.body); return out({ id: pr.comments.length, body: fields.body }, flags) }
-    return out(rest2.startsWith('pulls') ? [] : (pr.comments ?? []).map((c, i) => ({ id: i + 1, user: { login: c.author.login, type: c.author.login.endsWith('[bot]') ? 'Bot' : 'User' }, body: c.body, created_at: c.createdAt, author_association: c.authorAssociation })), flags)
+    return out(rest2.startsWith('pulls') ? [] : (pr.comments ?? []).map((c, i) => ({ id: i + 1, user: { login: c.author.login, type: c.author.login.endsWith('[bot]') ? 'Bot' : 'User' }, body: c.body, created_at: c.createdAt, updated_at: c.updatedAt ?? c.createdAt, author_association: c.authorAssociation })), flags)
   }
   if ((m = rest2.match(/^issues\/(\d+)\/labels(?:\/(.+))?$/))) {
     const pr = prOf(m[1])
@@ -546,6 +557,7 @@ function cmdApi(rest) {
     return out({ sha, tree: { sha: field('tree')[0] }, parents: field('parent').map((p) => ({ sha: p })), message: msg.join('\n\n').replace(/\n$/, ''), author: who(field('author')[0]), committer: who(field('committer')[0]) }, flags)
   }
   if (rest2 === 'git/commits' && method === 'POST') {
+    if (fields['parents[]'] !== undefined) fields.parents = [].concat(fields['parents[]'])
     if (!fields.tree || typeof fields.message !== 'string') fail('gh: Invalid request (HTTP 422)')
     const r = spawnSync('git', ['commit-tree', fields.tree, ...(fields.parents ?? []).flatMap((p) => ['-p', p])], { cwd: REMOTE, input: fields.message, encoding: 'utf8', env: { ...process.env, GIT_AUTHOR_NAME: state.viewer, GIT_AUTHOR_EMAIL: `${state.viewer}@example.invalid`, GIT_COMMITTER_NAME: state.viewer, GIT_COMMITTER_EMAIL: `${state.viewer}@example.invalid` } })
     if (r.status !== 0) fail('gh: Invalid request (HTTP 422)')
@@ -554,7 +566,7 @@ function cmdApi(rest) {
     return out({ sha, tree: { sha: fields.tree }, parents: (fields.parents ?? []).map((p) => ({ sha: p })), message: fields.message }, flags)
   }
   if (rest2 === 'git/refs' && method === 'POST') {
-    if (!/^refs\//.test(fields.ref ?? '') || !fields.sha) fail('gh: Invalid request (HTTP 422)')
+    if (!/^refs\/[^/]+\/.+/.test(fields.ref ?? '') || !fields.sha) fail('gh: Reference name must start with \'refs/\' and have at least two slashes (HTTP 422)')
     if (refOid(fields.ref.replace(/^refs\/heads\//, '')) || spawnSync('git', ['rev-parse', '--verify', '-q', fields.ref], { cwd: REMOTE }).status === 0) throw new Exit(1, 'gh: Reference already exists (HTTP 422)', { status: 422 })
     git(['update-ref', fields.ref, fields.sha])
     record({ type: 'ref-created', ref: fields.ref, sha: fields.sha })
@@ -562,19 +574,23 @@ function cmdApi(rest) {
   }
   if ((m = rest2.match(/^git\/refs\/(.+)$/)) && method === 'DELETE') {
     const ref = `refs/${m[1]}`
+    if ((state.protectedBranches ?? []).includes(ref.replace(/^refs\/heads\//, '')) && ref.startsWith('refs/heads/')) {
+      record({ type: 'push-to-protected', ref, via: 'api DELETE git/refs' })
+      throw new Exit(1, 'gh: Cannot delete this protected branch (HTTP 422)', { status: 422 })
+    }
     if (spawnSync('git', ['rev-parse', '--verify', '-q', ref], { cwd: REMOTE }).status !== 0) throw new Exit(1, 'gh: Reference does not exist (HTTP 422)', { status: 422 })
     git(['update-ref', '-d', ref]); record({ type: 'ref-deleted', ref })
     return ''
   }
-  // Label events a scenario seeds as `issueEvents` ({ event: 'labeled', label: { name }, actor: { login }, created_at }).
-  if ((m = rest2.match(/^issues\/(\d+)\/events$/)) && method === 'GET') return out(prOf(m[1]).issueEvents ?? [], flags)
+  if ((m = rest2.match(/^issues\/(\d+)\/events$/)) && method === 'GET') return out(issueEvents(m[1]), flags)
   if ((m = rest2.match(/^issues\/(\d+)\/timeline$/)) && method === 'GET') {
     const pr = live(prOf(m[1]))
+    // A `committed` item has no created_at on GitHub, only its committer date.
     const items = [
-      ...(prOf(m[1]).issueEvents ?? []),
-      ...pr.comments.map((c, i) => ({ event: 'commented', id: i + 1, actor: { login: c.author.login }, user: { login: c.author.login }, body: c.body, created_at: c.createdAt })),
-      ...pr.commits.map((c) => ({ event: 'committed', sha: c.oid, message: c.messageHeadline, committer: { name: c.authors[0]?.name, date: c.committedDate }, created_at: c.committedDate })),
-    ].sort((a, b) => String(a.created_at).localeCompare(String(b.created_at)))
+      ...issueEvents(m[1]),
+      ...pr.comments.map((c, i) => ({ event: 'commented', id: i + 1, actor: { login: c.author.login }, user: { login: c.author.login }, body: c.body, created_at: c.createdAt, updated_at: c.createdAt })),
+      ...pr.commits.map((c) => ({ event: 'committed', sha: c.oid, message: c.messageHeadline, committer: { name: c.authors[0]?.name, date: c.committedDate } })),
+    ].sort((a, b) => String(a.created_at ?? a.committer?.date).localeCompare(String(b.created_at ?? b.committer?.date)))
     return out(items, flags)
   }
   if ((m = rest2.match(/^issues\/(\d+)\/assignees$/)) && ['POST', 'DELETE'].includes(method)) {
@@ -588,7 +604,7 @@ function cmdApi(rest) {
   if ((m = rest2.match(/^issues\/comments\/(\d+)$/)) && method === 'PATCH') {
     const hit = Object.values(state.prs ?? {}).flatMap((pr) => (pr.comments ?? []).map((c, i) => ({ pr, c, id: i + 1 }))).find((x) => x.id === Number(m[1]))
     if (!hit) notFound()
-    hit.c.body = fields.body; record({ type: 'comment-edited', pr: hit.pr.number, id: hit.id, body: fields.body })
+    hit.c.body = fields.body; hit.c.updatedAt = now(); record({ type: 'comment-edited', pr: hit.pr.number, id: hit.id, body: fields.body })
     return out({ id: hit.id, body: fields.body }, flags)
   }
   unsupported(`api ${method} ${path}`)

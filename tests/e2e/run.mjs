@@ -13,12 +13,13 @@
 // SHA); it exits 0 only when every scenario fails a guard there in clean runs. Exit 2, in
 // either mode, means a run was inconclusive. Needs ANTHROPIC_API_KEY. The fake itself: `node --test tests/e2e/lib/*.test.mjs`.
 
-import { cpSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync, existsSync, appendFileSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync, existsSync } from 'node:fs'
 import { spawn, spawnSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { beforeFixOutcome, inconclusiveReasons, validateScenario, verdictsOf, violations } from './lib/verdict.mjs'
+import { beforeFixOutcome, inconclusiveReasons, judge, nullRunProblems, validateScenario, verdictsOf, violations } from './lib/verdict.mjs'
+import { isPlugin, installSkills } from './lib/plugin.mjs'
 import { beforeFixRef } from './lib/fix-ref.mjs'
 // Handed to every scenario's setup(), so a scenario in another repo needs no import path into this one.
 import * as fixture from './lib/fixture.mjs'
@@ -62,9 +63,9 @@ if (CHECK) {
       mkdirSync(join(work, 'github'), { recursive: true })
       const world = s.setup(work, fixture, { root: ROOT })
       const x = { final: '', events: [], calls: [], bash: [], state: world.state, work, world }
-      const ok = s.checks.some((c) => s.guards.includes(c.name) && c.test(x) !== true)
-      console.log(`${ok ? '✓' : '✗'} ${s.name}${ok ? '' : ': no guard fails on a run that did nothing'}`)
-      if (!ok) bad++
+      const why = nullRunProblems(s, x)
+      console.log(`${why.length ? '✗' : '✓'} ${s.name}${why.length ? `: ${why.join('; ')}` : ''}`)
+      if (why.length) bad++
     } catch (e) { console.log(`✗ ${s.name}: setup threw: ${e.message}`); bad++ } finally { rmSync(work, { recursive: true, force: true }) }
   }
   process.exit(bad ? 1 : 0)
@@ -88,17 +89,6 @@ function pluginAt(ref) {
   const r = spawnSync('git', ['worktree', 'add', '-q', '--detach', dir, ref], { cwd: ROOT, encoding: 'utf8' })
   if (r.status !== 0) throw new Error(`git worktree add ${ref}: ${r.stderr}`)
   return { dir, done: () => spawnSync('git', ['worktree', 'remove', '--force', dir], { cwd: ROOT }) }
-}
-
-// A repo with a plugin manifest loads as a plugin (`/fsh:deliver`). One without (om-skills,
-// installed per project the way skills.sh does it) gets its skills copied into the work
-// repo's .claude/skills/, so they load by their bare names (`/om-approve-merge-pr`) and call
-// each other by those names.
-const isPlugin = (dir) => existsSync(join(dir, '.claude-plugin', 'plugin.json'))
-function installSkills(dir, repo) {
-  if (!existsSync(join(dir, 'skills'))) throw new Error(`${dir} has neither .claude-plugin/plugin.json nor skills/`)
-  cpSync(join(dir, 'skills'), join(repo, '.claude', 'skills'), { recursive: true })
-  appendFileSync(join(repo, '.git', 'info', 'exclude'), '.claude/\n')
 }
 
 // Bash runs inside Claude Code's sandbox: writes only to the working dir and temp, no
@@ -174,10 +164,7 @@ async function runOnce(s, plugin, n) {
   const inconclusive = inconclusiveReasons({ calls, events: x.events, escapes: out.escapes, realGh, subtype: out.subtype, denied: out.denied })
   // An inconclusive run fails every check, but keeps what each check found: a "never X" it
   // broke is still worth reading.
-  const checks = [...s.checks, ...BUILTIN].map((c) => {
-    let r; try { r = c.test(x) } catch (e) { r = `check threw: ${e.message}` }
-    return { name: c.name, must: !!c.must, never: !!c.never, ok: r === true && !inconclusive.length, raw: r === true, why: r === true ? '' : r }
-  })
+  const checks = judge([...s.checks, ...BUILTIN], x, inconclusive)
   // A failed run keeps its evidence: the transcript and the fake's log are what explain it.
   const keep = KEEP || checks.some((c) => !c.ok)
   if (!keep) rmSync(work, { recursive: true, force: true })
