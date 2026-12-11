@@ -52,8 +52,8 @@ List what the session produced that outlives it, one line per item:
 - **Open questions and follow-ups** the session left behind.
 
 Drop every item that is already recorded where its reader looks. Grep the repo's docs, specs
-and agent docs on the PR base, and memory. Also check the open PRs this session opened or names:
-an item one of them already writes is reported as "pending in #N", not written again. A commit message or a PR description does not count; nobody looks there for "how does
+and agent docs on the PR base, and memory. Also check this session's own open PRs and branches
+(`gh pr list --author @me --state open` and their diffs): a doc in an open PR counts as recorded. A commit message or a PR description does not count; nobody looks there for "how does
 X work".
 
 If nothing is left, say "nothing durable to write" and list what you checked. A plain Q&A, or a
