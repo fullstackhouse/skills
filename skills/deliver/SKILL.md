@@ -130,7 +130,7 @@ The owner approves a change, not a commit. **The approved head** is the head the
 - **Push** with `git push --force-with-lease=refs/heads/<headRefName>:<sha> origin HEAD:refs/heads/<headRefName>`, `<sha>` being the head the remote has (on the rebase path, rebase-and-prove steps 3–4 do it). A rejected lease means step 2 on the new head; any other failure, `blocked: push failed: <git message>`. Only after the push, use `HEAD` as `<sha>`.
 - **Already on the remote** (a queue's or a person's update): it becomes `<sha>` once disarmed; step 3 checks it out and step 5 re-proves it, pushing only its fixes.
 - **Then** step 5 re-runs what else the new patch-id lost (QA where `needs-qa` gates) and step 6 waits for every check green.
-- **Tell the owner** once the re-proof holds and the head is pushed, in one FYI comment that passes the Phase 2b gate: `gh pr comment <N> --body "Updated after approval: <what the update changed>. Re-proven at <sha> from <measure-from>: checks and review; CI and QA gate the merge."` It is the record a later run reads (`gh pr view <N> --json comments`): a head this account's FYI names re-proven is accepted as `<sha>`, measured from the `<measure-from>` it names, with no disarm.
+- **Tell the owner** once the re-proof holds and its head is on the remote (pushed, or already there), in one FYI comment that passes the Phase 2b gate: `gh pr comment <N> --body "Updated after approval: <what the update changed>. Re-proven at <sha> from <measure-from>: checks and review; CI and QA gate the merge."` It is the record a later run reads (`gh pr view <N> --json comments`): a head this account's FYI names re-proven is accepted as `<sha>`, measured from the `<measure-from>` it names, with no disarm.
 
 Anything else is `changed since approval`, fixes above the material-change measure included. Report it, naming what changed. An update this run made is first re-proven and pushed as above, so the moves name a head the owner can read; then list the moves again at that head, for a new choice. The approval replaces nothing else: `ready` still needs its proofs.
 
@@ -168,7 +168,7 @@ It compares `git patch-id --verbatim` of `git diff <merge-base>..<head>` for eac
    ```
    Then, in order:
    - **Already `MERGED`:**
-     - `headRefOid` equals `<sha>`, or the approval rule accepts it with no re-proof left to run (this account's FYI, `gh api user --jq .login`, being the base update's): the merge is proven. Run Phase 7b if it hasn't run (a run that died after the merge), then go to step 9.
+     - `headRefOid` equals `<sha>` or the approval rule accepts it with no re-proof left to run, and, for a base update, this account's FYI (`gh api user --jq .login`) names it: the merge is proven. Run Phase 7b if it hasn't run (a run that died after the merge), then go to step 9.
      - Otherwise, with `--parent`: fetch `<sha>`, `<psha>` and `mergeCommit.oid`. If any is missing, report `blocked: cannot verify the merged change`. If all three are present, compare `git diff <mergeCommit.oid>^ <mergeCommit.oid>` with `<psha>..<sha>` by patch-id: equal means the merge is proven, run Phase 7b if it hasn't run, then go to step 9; different means `blocked: merged with a different change`.
      - Otherwise: report `blocked: merged with a different change`.
    - **Hard stop:** report `blocked: <reason>` and stop when any of these holds. A click never overrides one:
