@@ -27,7 +27,7 @@ Only after steps 1–7 pass on `<sha>`: the queue adds a test on the latest base
 - Mergify: its queued label is on (`merge_queue.queued_label`, default `queued`; `null` sets none), or the "Mergify Merge Queue" check's title is `In merge queue` or `Running merge queue checks`.
 - <a id="github-state"></a>GitHub: `isInMergeQueue` is true. `gh pr view` has no such field; read it with GraphQL, as `scripts/queue-wait.sh` does:
   ```bash
-  gh api graphql -f query='query($o:String!,$n:String!,$p:Int!){repository(owner:$o,name:$n){pullRequest(number:$p){id isInMergeQueue autoMergeRequest{enabledAt}}}}' -f o=<owner> -f n=<repo> -F p=<N>
+  gh api graphql -f query='query($o:String!,$n:String!,$p:Int!){repository(owner:$o,name:$n){pullRequest(number:$p){id isInMergeQueue autoMergeRequest{enabledAt}}}}' -f o="${SLUG%/*}" -f n="${SLUG#*/}" -F p=<N>
   ```
 
 **The `enqueue` role is set:** `<X>` is that label; add it as below, whichever queue runs.
@@ -37,11 +37,14 @@ Only after steps 1–7 pass on `<sha>`: the queue adds a test on the latest base
 2. a `pull_request_rules` entry with a `queue` action whose `conditions` hold `label = <X>`;
 3. neither: the `@mergifyio queue` command.
 
-<a id="label-free"></a>**Label-free auto-queue:** `auto_merge_conditions` is `true`, or it or a `queue` action's `conditions` can match with no label on the PR (no `label` condition, or one only inside an `or:` beside others). Mergify queues such a PR on its own, and re-queues it after a push while the conditions match, so [Disarm](../SKILL.md#disarm) fails closed before a push.
+<a id="label-free"></a>**Label-free auto-queue:** Mergify would queue this PR with no trigger label on it: `auto_merge_conditions` is `true`, or it or a `queue` action's `conditions` match this PR with its trigger labels removed and its checks passing. Evaluate each condition against the PR (`author`, `base`, `files`, …); only a `label = <X>` outside an `or:` gates it, never `-label` or `label !=`. An auto-queued PR rejoins the queue after an update while its conditions match, and no documented command holds it out, so [Disarm](../SKILL.md#disarm) fails closed.
 
-<a id="unapproved"></a>**Mergify queues it unapproved** when the config admits the PR without an approval at both gates:
-- a queue rule's `queue_conditions` hold no approval condition (`github-review-decision = APPROVED`, `#approved-reviews-by>=…`), or each sits in an `or:` beside `author = <the PR's author>`;
-- the trigger: the label's `auto_merge_conditions` hold no approval condition, or `commands_restrictions.queue` admits the account deliver comments as (`gh api user --jq .login`), e.g. through `sender = <login>` beside the approval in an `or:`. Unset, it admits anyone with `sender-permission >= write`.
+<a id="unapproved"></a>**Mergify queues it unapproved** when the config (with what `extends:` brings in; read it even when the `enqueue` role is set) admits the PR without an approval at every gate, judged on the queue rule it would enter, the first whose other `queue_conditions` it meets:
+- that rule sets `branch_protection_injection_mode: none`. Otherwise Mergify copies GitHub's review requirement into its conditions as `github-review-approved`, which `REVIEW_REQUIRED` says the PR lacks;
+- its `queue_conditions` and `merge_conditions`, and any `merge_protections` `success_conditions`, hold no approval condition (`github-review-approved`, `github-review-decision = APPROVED`, `approved-reviews-by`, `#approved-reviews-by>=…`), or each sits in an `or:` beside `author = <the PR's author>`;
+- the trigger needs none: its conditions (case 1's `auto_merge_conditions`, case 2's rule `conditions`) hold no approval condition, or `commands_restrictions.queue` admits the account deliver comments as (`gh api user --jq .login`), e.g. through `sender = <login>` beside the approval in an `or:`. Unset, it admits anyone with `sender-permission >= write`.
+
+Otherwise step 8's review branches apply.
 
 Other conditions beside the label must hold too; Mergify's check run names any that don't. Remove a `dequeued` label left by an earlier attempt (`merge_queue.dequeued_label`, default `dequeued`), then:
 
@@ -52,7 +55,7 @@ gh pr comment <N> --body "@mergifyio queue"                    # 3, or after the
 
 Post the command after the label too when:
 - the [last queue command](#last-queue-command) was a `dequeue`: a PR the command dequeued never rejoins the queue on its own, label or not;
-- the label's `auto_merge_conditions` need a condition the PR lacks, such as an approval on a PR Mergify [queues unapproved](#unapproved). The label alone then queues nothing; the command does, once `queue_conditions` match.
+- the trigger's conditions (case 1's `auto_merge_conditions`, case 2's rule `conditions`) need one the PR lacks, such as an approval on a PR Mergify [queues unapproved](#unapproved). The label alone then queues nothing; the command does, once `queue_conditions` match.
 
 <a id="last-queue-command"></a>**Last queue command:** the last `queue` or `dequeue` command among the PR's comments. Mergify reads a command only at the start of a comment, `@Mergifyio` or `@Mergify` in any case, one space before the name:
 
