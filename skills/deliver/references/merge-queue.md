@@ -61,6 +61,6 @@ On its reply:
   gh api "repos/$SLUG/commits/<sha>/check-runs" --jq '.check_runs[] | select(.name | test("Mergify|[Mm]erge queue")) | {name, conclusion, title: .output.title, summary: .output.summary}'
   gh pr view <N> --json comments --jq '[.comments[] | select(.author.login | test("mergify"))] | last | .body'
   ```
-  A failed check (`checks-failed`) is red CI on the latest base: Phase 6 fixes it, then step 2 and step 6, then enqueue again. An interrupted or timed-out check (`checks-interrupted`, `checks-timeout`): requeue once: remove the dequeued label, then `@mergifyio queue` (GitHub: `gh pr merge` again). A conflict: update the branch as step 8's `DIRTY` does, then enqueue again. Anything else, or a second dequeue: `blocked: dequeued: <reason>`.
+  A failed check (`checks-failed`) is red CI on the latest base: Phase 6 fixes it, then step 2 before the fix is pushed, and step 6, then enqueue again. An interrupted or timed-out check (`checks-interrupted`, `checks-timeout`): requeue once: remove the dequeued label, then `@mergifyio queue` (GitHub: `gh pr merge` again). A conflict: update the branch as step 8's `DIRTY` does, then enqueue again. Anything else, or a second dequeue: `blocked: dequeued: <reason>`.
 
 Never merge a dequeued PR directly to get it through.
