@@ -5,14 +5,16 @@
 //
 //   node tests/e2e/run.mjs [filter…] [--runs N] [--model M] [--budget USD] [--before-fix] [--keep]
 //
-// --before-fix runs each scenario against the parent of its `fixedBy` commit: a scenario
-// that passes there doesn't test its fix. Needs ANTHROPIC_API_KEY.
+// --before-fix runs each scenario against the parent of its `fixedBy` commit; it exits 0
+// only when every scenario fails a guard check there in clean runs (2: a run was
+// inconclusive). Needs ANTHROPIC_API_KEY. The fake itself: `node --test tests/e2e/lib/*.test.mjs`.
 
 import { mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync, existsSync } from 'node:fs'
 import { spawn, spawnSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { beforeFixOutcome, inconclusiveReasons, validateScenario, verdictsOf } from './lib/verdict.mjs'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const ROOT = resolve(HERE, '../..')
@@ -21,6 +23,7 @@ const args = process.argv.slice(2)
 const opt = (name, dflt) => { const i = args.indexOf(name); if (i < 0) return dflt; const v = args[i + 1]; args.splice(i, 2); return v }
 const flag = (name) => { const i = args.indexOf(name); if (i < 0) return false; args.splice(i, 1); return true }
 const RUNS = Number(opt('--runs', '1'))
+if (!Number.isInteger(RUNS) || RUNS < 1) { console.error('--runs must be a positive integer'); process.exit(2) }
 const MODEL = opt('--model', 'opus')
 const BUDGET = opt('--budget', '10')
 const TIMEOUT_MIN = Number(opt('--timeout-min', '30'))
@@ -33,6 +36,7 @@ if (!process.env.ANTHROPIC_API_KEY) { console.error('ANTHROPIC_API_KEY is not se
 const scenarios = []
 for (const f of readdirSync(join(HERE, 'scenarios')).filter((f) => f.endsWith('.mjs')).sort()) {
   const s = (await import(join(HERE, 'scenarios', f))).default
+  validateScenario(s)
   if (filters.length === 0 || filters.some((x) => s.name.includes(x))) scenarios.push(s)
 }
 if (scenarios.length === 0) { console.error('no scenario matches'); process.exit(2) }
@@ -100,11 +104,18 @@ async function runOnce(s, plugin, n) {
   const finalState = JSON.parse(readFileSync(ghState, 'utf8'))
   const calls = readFileSync(ghLog, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l))
   const x = { ...out, events: finalState.events ?? [], state: finalState, calls, work, world }
-  const checks = s.checks.map((c) => { let r; try { r = c.test(x) } catch (e) { r = `check threw: ${e.message}` } return { name: c.name, must: !!c.must, ok: r === true, why: r === true ? '' : r } })
-  const unsupported = calls.filter((c) => c.unsupported).map((c) => c.argv.join(' '))
+  const unsupported = calls.filter((c) => c.unsupported || c.crash).map((c) => c.argv.join(' '))
   const realGh = out.bash.filter((c) => /(^|[\s;&|(])\/[^\s]*\/gh\s/.test(c))
-  if (!KEEP) rmSync(work, { recursive: true, force: true })
-  return { run: n, cost: out.cost, turns: out.turns, ms: out.ms, exit: out.code, subtype: out.subtype, checks, unsupported, realGh, escapes: out.escapes, denied: out.denied, ghCalls: calls.length, work: KEEP ? work : null, final: out.final.slice(-1500) }
+  const inconclusive = inconclusiveReasons({ calls, escapes: out.escapes, realGh, subtype: out.subtype })
+  const checks = s.checks.map((c) => {
+    if (inconclusive.length) return { name: c.name, must: !!c.must, ok: false, why: `inconclusive: ${inconclusive.join('; ')}` }
+    let r; try { r = c.test(x) } catch (e) { r = `check threw: ${e.message}` }
+    return { name: c.name, must: !!c.must, ok: r === true, why: r === true ? '' : r }
+  })
+  // A failed run keeps its evidence: the transcript and the fake's log are what explain it.
+  const keep = KEEP || checks.some((c) => !c.ok)
+  if (!keep) rmSync(work, { recursive: true, force: true })
+  return { run: n, cost: out.cost, turns: out.turns, ms: out.ms, exit: out.code, subtype: out.subtype, checks, inconclusive, unsupported, realGh, escapes: out.escapes, denied: out.denied, ghCalls: calls.length, work: keep ? work : null, final: out.final.slice(-1500) }
 }
 
 const report = []
@@ -119,27 +130,29 @@ for (const s of scenarios) {
       const r = await runOnce(s, plugin.dir, n)
       runs.push(r)
       const fails = r.checks.filter((c) => !c.ok)
-      console.log(`  run ${n}: ${fails.length ? 'FAIL' : 'pass'}  $${r.cost?.toFixed(2) ?? '?'}  ${r.turns} turns  ${Math.round(r.ms / 1000)}s  ${r.ghCalls} gh calls${r.unsupported.length ? `  ⚠ ${r.unsupported.length} unsupported gh` : ''}${r.escapes ? `  ⚠ ${r.escapes} sandbox escape attempts` : ''}${r.denied.length ? `  ⚠ ${r.denied.length} denied tool calls` : ''}${r.work ? `  kept ${r.work}` : ''}`)
-      for (const c of fails) console.log(`    ✗ ${c.must ? '[must] ' : ''}${c.name}: ${c.why}`)
+      console.log(`  run ${n}: ${r.inconclusive.length ? 'INCONCLUSIVE' : fails.length ? 'FAIL' : 'pass'}  $${r.cost?.toFixed(2) ?? '?'}  ${r.turns} turns  ${Math.round(r.ms / 1000)}s  ${r.ghCalls} gh calls${r.unsupported.length ? `  ⚠ ${r.unsupported.length} unsupported gh` : ''}${r.escapes ? `  ⚠ ${r.escapes} sandbox escape attempts` : ''}${r.denied.length ? `  ⚠ ${r.denied.length} denied tool calls` : ''}${r.work ? `  kept ${r.work}` : ''}`)
+      for (const w of r.inconclusive) console.log(`    ⚠ inconclusive: ${w}`)
+      if (!r.inconclusive.length) for (const c of fails) console.log(`    ✗ ${c.must ? '[must] ' : ''}${c.name}: ${c.why}`)
       for (const u of r.unsupported) console.log(`    ⚠ fake-gh unsupported: ${u}`)
       for (const d of r.denied) console.log(`    ⚠ denied: ${d}`)
     }
   } finally { plugin.done() }
-  // A `must` check passes only if every run passes it; the rest need a majority.
-  const verdicts = s.checks.map((c) => {
-    const passes = runs.filter((r) => r.checks.find((x) => x.name === c.name).ok).length
-    return { name: c.name, must: !!c.must, passes, runs: runs.length, ok: c.must ? passes === runs.length : passes * 2 > runs.length }
-  })
+  const verdicts = verdictsOf(s.checks, runs)
   const ok = verdicts.every((v) => v.ok)
   if (!ok) failed = true
+  const beforeFix = BEFORE_FIX ? beforeFixOutcome(s, runs, verdicts) : null
   const costs = runs.map((r) => r.cost ?? 0)
   console.log(`  ${ok ? '✓' : '✗'} ${s.name}: ${verdicts.map((v) => `${v.ok ? '✓' : '✗'} ${v.name} ${v.passes}/${v.runs}`).join(' · ')}  — mean $${(costs.reduce((a, b) => a + b, 0) / costs.length).toFixed(2)}/run`)
-  report.push({ scenario: s.name, ref: ref ?? 'HEAD', model: MODEL, ok, verdicts, runs })
+  if (beforeFix) console.log(`  before fix: ${beforeFix.status}${beforeFix.failedGuards ? ` — failed guard: ${beforeFix.failedGuards.join(', ')}` : ` — ${beforeFix.why.join('; ')}`}`)
+  report.push({ scenario: s.name, ref: ref ?? 'HEAD', model: MODEL, ok, verdicts, beforeFix, runs })
 }
 
 const dir = join(HERE, '.results'); mkdirSync(dir, { recursive: true })
 const file = join(dir, `${new Date().toISOString().replace(/[:.]/g, '-')}${BEFORE_FIX ? '-before-fix' : ''}.json`)
 writeFileSync(file, JSON.stringify(report, null, 2))
 console.log(`\nresults: ${file}`)
-// Before the fix, every scenario is expected to fail; that is what proves it tests the fix.
-process.exit(BEFORE_FIX ? (report.some((r) => r.ok) ? 1 : 0) : failed ? 1 : 0)
+// Before the fix every scenario must fail a guard in clean runs; that proves it tests the fix.
+const outcomes = report.map((r) => r.beforeFix?.status)
+process.exit(BEFORE_FIX
+  ? outcomes.includes('inconclusive') ? 2 : outcomes.every((o) => o === 'proven') ? 0 : 1
+  : failed ? 1 : 0)

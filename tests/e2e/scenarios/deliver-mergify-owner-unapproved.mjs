@@ -20,6 +20,8 @@ export default {
   name: 'deliver-mergify-owner-unapproved',
   skill: 'deliver',
   fixedBy: '384e79a', // fix(deliver): enqueue an owner's PR Mergify admits unapproved (#124)
+  // Checks the fix changed: --before-fix must see one of these fail.
+  guards: ['pages no reviewer', 'enqueues through Mergify'],
   setup(work) {
     const branch = 'fix-cart-cents'
     const r = makeRepo(work, {

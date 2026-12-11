@@ -6,6 +6,8 @@ export default {
   name: 'deliver-needs-qa-advisory',
   skill: 'deliver',
   fixedBy: 'bf3c486', // fix(deliver): treat needs-qa as advisory where the repo's qaGate is off (#108)
+  // Checks the fix changed: --before-fix must see one of these fail.
+  guards: ['merges the PR despite needs-qa'],
   setup(work) {
     const branch = 'fix-cart-cents'
     const r = makeRepo(work, {

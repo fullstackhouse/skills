@@ -1,3 +1,8 @@
+// A query the fake cannot answer. fake-gh logs it as unsupported, which makes the run inconclusive.
+export class Unsupported extends Error {
+  constructor(what) { super(`fake-gh: unsupported: ${what}`) }
+}
+
 // A small GraphQL resolver for fake-gh: enough of the language for the queries skills
 // send (`repository(owner,name){pullRequest(number){…}}`, connections, variables,
 // mutations by name). Arrays in the model are served as connections when the query asks
@@ -12,7 +17,7 @@ function tokenize(src) {
     m = re.exec(src)
     if (!m) throw new Error(`graphql: cannot parse near ${JSON.stringify(src.slice(at, at + 20))}`)
     if (m[1]) toks.push({ t: 'str', v: JSON.parse(m[1]) })
-    else if (m[2]) throw new Error('fake-gh: unsupported: graphql fragments')
+    else if (m[2]) throw new Unsupported('graphql fragments')
     else if (m[3]) toks.push({ t: 'num', v: Number(m[3]) })
     else if (m[4]) toks.push({ t: 'name', v: m[4] })
     else if (m[5]) toks.push({ t: 'p', v: m[5] })
@@ -81,7 +86,7 @@ export function resolveGraphql(query, vars, ctx) {
     if (obj === ROOT) {
       if (f === 'repository') return REPO
       if (f === 'viewer') return { login: state.viewer, __typename: 'User' }
-      throw new Error(`fake-gh: unsupported: graphql root field ${f}`)
+      throw new Unsupported(`graphql root field ${f}`)
     }
     if (obj === REPO) {
       if (f === 'pullRequest') return live(prOf(args.number))
@@ -95,7 +100,7 @@ export function resolveGraphql(query, vars, ctx) {
         if (args.headRefName) prs = prs.filter((p) => p.headRefName === args.headRefName)
         return prs
       }
-      throw new Error(`fake-gh: unsupported: graphql Repository.${f}`)
+      throw new Unsupported(`graphql Repository.${f}`)
     }
     if (f === 'author' || f === 'requestedReviewer' || f === 'mergedBy') {
       const a = obj[f]
