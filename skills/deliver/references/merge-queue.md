@@ -21,7 +21,7 @@ gh api "repos/$SLUG/rules/branches/<baseRefName>" --jq '[.[] | select(.type == "
 
 ## Enqueue
 
-Only after steps 1–7 pass on `<sha>`: the queue adds a test on the latest base, it replaces none of deliver's gates (hard stops, QA sign-off, CI green on the head, the review proof). In step 8, `DIRTY` is first updated as step 8 says (a conflict needs a [base update](../SKILL.md#base-update) before any queue can test it), and `BLOCKED` with `REVIEW_REQUIRED` takes step 8's non-admin branches (a review already requested: request no one else, `awaiting-review`; none requested: request the first review candidate, `awaiting-review`); everything else, `BEHIND` included, enqueues without updating the branch. The queue tests on the latest base, so bringing the branch up to date first only spends a CI run.
+Only after steps 1–7 pass on `<sha>`: the queue adds a test on the latest base, it replaces none of deliver's gates (hard stops, QA sign-off, CI green on the head, the review proof). In step 8, `DIRTY` is first updated as step 8 says (a conflict needs a [base update](../SKILL.md#update-after-approval) before any queue can test it), and `BLOCKED` with `REVIEW_REQUIRED` takes step 8's non-admin branches (a review already requested: request no one else, `awaiting-review`; none requested: request the first review candidate, `awaiting-review`); everything else, `BEHIND` included, enqueues without updating the branch. The queue tests on the latest base, so bringing the branch up to date first only spends a CI run.
 
 **Already queued** (the enqueue label is on, Mergify's `queued` label or "Mergify Merge Queue" check says so, or GitHub's `isInMergeQueue` is true): skip to [Wait](#wait). A re-run resumes there.
 
@@ -54,7 +54,7 @@ The queue's CI is a CI wait: hand it to one subagent on the host's cheapest mode
 On its reply:
 - `merged <oid>`: back to step 8 after the merge command: delete the remote branch, run Phase 7b, then step 9 with `<oid>` as the merge commit.
 - `waiting` after 10 runs (90 min): report `awaiting-queue`, `Now: waiting on the merge queue`, with what the queue's check says it waits on (read it as for `dequeued` below). The PR stays queued; a re-run resumes the wait.
-- `head <new>`: in-place queues update the branch themselves. Run same-change(`<sha>`, `<new>`): same change, wait again on `<new>`; changed, take it out of the queue as a [base update](../SKILL.md#base-update)'s *Disarm the queue first* says, since one counts only once re-proven, then step 2.
+- `head <new>`: in-place queues update the branch themselves. Run same-change(`<sha>`, `<new>`): same change, wait again on `<new>`; changed, take it out of the queue as an [update after approval](../SKILL.md#update-after-approval)'s *Disarm the queue first* says, since one counts only once re-proven, then step 2.
 - `closed`: `blocked: closed while queued`.
 - `dequeued`: read why, from the queue check's text and the queue's latest PR comment:
   ```bash
