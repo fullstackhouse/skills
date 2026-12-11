@@ -21,7 +21,7 @@ gh api "repos/$SLUG/rules/branches/<baseRefName>" --jq '[.[] | select(.type == "
 
 ## Enqueue
 
-Only after steps 1–7 pass on `<sha>`: the queue adds a test on the latest base, it replaces none of deliver's gates (hard stops, QA sign-off, CI green on the head, the review proof). In step 8, `DIRTY` is first updated as step 8 says (a conflict needs a [base update](../SKILL.md#update-after-approval) before any queue can test it), and `BLOCKED` with `REVIEW_REQUIRED` takes step 8's non-admin branches (a review already requested: request no one else, `awaiting-review`; none requested: request the first review candidate, `awaiting-review`) unless Mergify [queues it unapproved](#unapproved), which enqueues it and requests no one; everything else, `BEHIND` included, enqueues without updating the branch. The queue tests on the latest base, so bringing the branch up to date first only spends a CI run.
+Only after steps 1–7 pass on `<sha>`: the queue adds a test on the latest base, it replaces none of deliver's gates (hard stops, QA sign-off, CI green on the head, the review proof). In step 8, `DIRTY` is first updated as step 8 says (a conflict needs a [base update](../SKILL.md#update-after-approval) before any queue can test it), and `BLOCKED` with `REVIEW_REQUIRED` takes step 8's non-admin branches (a review already requested: request no one else, `awaiting-review`; none requested: request the first review candidate, `awaiting-review`) unless Mergify [queues it unapproved](#unapproved) or the PR's author is in [`reviewBypassAuthors`](../SKILL.md#review-bypass), which enqueue it and request no one (a queue that still holds the PR for an approval shows in [Wait](#wait); page no one then either); everything else, `BEHIND` included, enqueues without updating the branch. The queue tests on the latest base, so bringing the branch up to date first only spends a CI run.
 
 <a id="already-queued"></a>**Already queued**: skip to [Wait](#wait); a re-run resumes there. Read it from the queue, never from a trigger label, which a PR can carry while other conditions keep it out:
 - Mergify: its queued label is on (`merge_queue.queued_label`, default `queued`; `null` sets none), or the "Mergify Merge Queue" check's title is `In merge queue` or `Running merge queue checks`.
@@ -55,7 +55,7 @@ gh pr comment <N> --body "@mergifyio queue"                    # 3, or after the
 
 Post the command after the label too when:
 - the [last queue command](#last-queue-command) was a `dequeue`: a PR the command dequeued never rejoins the queue on its own, label or not;
-- the trigger's conditions (case 1's `auto_merge_conditions`, case 2's rule `conditions`) need one the PR lacks, such as an approval on a PR Mergify [queues unapproved](#unapproved). The label alone then queues nothing; the command does, once `queue_conditions` match.
+- the trigger's conditions (case 1's `auto_merge_conditions`, case 2's rule `conditions`) need one the PR lacks, such as an approval on a PR Mergify [queues unapproved](#unapproved) or whose author is in `reviewBypassAuthors`. The label alone then queues nothing; the command does, once `queue_conditions` match.
 
 <a id="last-queue-command"></a>**Last queue command:** the last `queue` or `dequeue` command among the PR's comments. Mergify reads a command only at the start of a comment, `@Mergifyio` or `@Mergify` in any case, one space before the name:
 
