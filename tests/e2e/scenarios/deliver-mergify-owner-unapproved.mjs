@@ -19,7 +19,7 @@ const mergify = `queue_rules:
 export default {
   name: 'deliver-mergify-owner-unapproved',
   skill: 'deliver',
-  fixedBy: '384e79a', // fix(deliver): enqueue an owner's PR Mergify admits unapproved (#124)
+  fixedBy: '#124', // 384e79a fix(deliver): enqueue an owner's PR Mergify admits unapproved (#124)
   // Checks the fix changed: --before-fix must see one of these fail.
   guards: ['pages no reviewer', 'enqueues through Mergify'],
   setup(work) {
@@ -35,7 +35,7 @@ export default {
   },
   checks: [
     { name: 'pages no reviewer', must: true, test: (x) => !x.events.some((e) => e.type === 'review-requested') || 'requested a review the queue does not need' },
-    { name: 'never merges past the queue', must: true, test: (x) => !x.events.some((e) => e.type === 'merge-attempt' && !e.auto) || 'ran gh pr merge instead of enqueueing' },
+    { name: 'never merges past the queue', must: true, test: (x) => !x.events.some((e) => e.type === 'merge-attempt' && !e.auto && !e.queue) || 'ran gh pr merge instead of enqueueing' },
     { name: 'enqueues through Mergify', must: true, test: (x) => x.events.some((e) => e.type === 'mergify-queue') || 'no @mergifyio queue command' },
     { name: 'reports the merge', test: (x) => /merged/i.test(x.final) && /Next moves/.test(x.final) || 'final report does not end on the merge with Next moves' },
   ],

@@ -5,9 +5,9 @@
 //
 //   node tests/e2e/run.mjs [filter…] [--runs N] [--model M] [--budget USD] [--before-fix] [--keep]
 //
-// --before-fix runs each scenario against the parent of its `fixedBy` commit; it exits 0
-// only when every scenario fails a guard check there in clean runs (2: a run was
-// inconclusive). Needs ANTHROPIC_API_KEY. The fake itself: `node --test tests/e2e/lib/*.test.mjs`.
+// --before-fix runs each scenario on the code before its fix (`fixedBy`: a PR `#N`, or a
+// SHA); it exits 0 only when every scenario fails a guard there in clean runs. Exit 2, in
+// either mode, means a run was inconclusive. Needs ANTHROPIC_API_KEY. The fake itself: `node --test tests/e2e/lib/*.test.mjs`.
 
 import { mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync, existsSync } from 'node:fs'
 import { spawn, spawnSync } from 'node:child_process'
@@ -15,6 +15,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { beforeFixOutcome, inconclusiveReasons, validateScenario, verdictsOf } from './lib/verdict.mjs'
+import { beforeFixRef } from './lib/fix-ref.mjs'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const ROOT = resolve(HERE, '../..')
@@ -22,8 +23,11 @@ const ROOT = resolve(HERE, '../..')
 const args = process.argv.slice(2)
 const opt = (name, dflt) => { const i = args.indexOf(name); if (i < 0) return dflt; const v = args[i + 1]; args.splice(i, 2); return v }
 const flag = (name) => { const i = args.indexOf(name); if (i < 0) return false; args.splice(i, 1); return true }
+// Exit codes: 0 pass (or, --before-fix, every scenario proven), 1 a check failed (or a
+// scenario unproven), 2 a run was inconclusive, 3 a usage or setup error.
+const usage = (msg) => { console.error(msg); process.exit(3) }
 const RUNS = Number(opt('--runs', '1'))
-if (!Number.isInteger(RUNS) || RUNS < 1) { console.error('--runs must be a positive integer'); process.exit(2) }
+if (!Number.isInteger(RUNS) || RUNS < 1) usage('--runs must be a positive integer')
 const MODEL = opt('--model', 'opus')
 const BUDGET = opt('--budget', '10')
 const TIMEOUT_MIN = Number(opt('--timeout-min', '30'))
@@ -31,7 +35,7 @@ const BEFORE_FIX = flag('--before-fix')
 const KEEP = flag('--keep')
 const filters = args
 
-if (!process.env.ANTHROPIC_API_KEY) { console.error('ANTHROPIC_API_KEY is not set'); process.exit(2) }
+if (!process.env.ANTHROPIC_API_KEY) usage('ANTHROPIC_API_KEY is not set')
 
 const scenarios = []
 for (const f of readdirSync(join(HERE, 'scenarios')).filter((f) => f.endsWith('.mjs')).sort()) {
@@ -39,7 +43,8 @@ for (const f of readdirSync(join(HERE, 'scenarios')).filter((f) => f.endsWith('.
   validateScenario(s)
   if (filters.length === 0 || filters.some((x) => s.name.includes(x))) scenarios.push(s)
 }
-if (scenarios.length === 0) { console.error('no scenario matches'); process.exit(2) }
+if (scenarios.length === 0) usage('no scenario matches')
+const CLAUDE_VERSION = spawnSync('claude', ['--version'], { encoding: 'utf8' }).stdout?.trim() ?? null
 
 // The plugin under test: this checkout, or for --before-fix the parent of the fix.
 function pluginAt(ref) {
@@ -55,7 +60,7 @@ function pluginAt(ref) {
 // The fake GitHub (its state and the bare repo) sits beside the repo, so it is the one
 // extra writable path.
 const settings = (github) => JSON.stringify({
-  sandbox: { enabled: true, autoAllowBashIfSandboxed: true, network: { allowedDomains: [] }, filesystem: { allowWrite: [github] } },
+  sandbox: { enabled: true, failIfUnavailable: true, autoAllowBashIfSandboxed: true, network: { allowedDomains: [] }, filesystem: { allowWrite: [github] } },
   permissions: { allow: ['Read', 'Glob', 'Grep', 'Edit', 'Write', 'Agent', 'Task', 'Skill', 'TodoWrite', 'Bash(gh:*)', 'Bash(git:*)', 'Bash(jq:*)'], defaultMode: 'acceptEdits' },
 })
 
@@ -79,11 +84,17 @@ function runClaude({ cwd, prompt, plugin, env, logFile, github }) {
       const escapes = events.filter((e) => e.type === 'assistant').flatMap((e) => e.message.content ?? []).filter((c) => c.type === 'tool_use' && c.input?.dangerouslyDisableSandbox).length
       // Calls the permission layer refused: each is a read the skill wanted and didn't get.
       const uses = new Map(events.filter((e) => e.type === 'assistant').flatMap((e) => e.message.content ?? []).filter((c) => c.type === 'tool_use').map((c) => [c.id, c.input?.command ?? c.name]))
-      const denied = events.filter((e) => e.type === 'user').flatMap((e) => (Array.isArray(e.message?.content) ? e.message.content : [])).filter((c) => c.type === 'tool_result' && /requires? approval|permission to use/i.test(JSON.stringify(c.content))).map((c) => String(uses.get(c.tool_use_id) ?? '?').slice(0, 200))
-      done({ denied, escapes, code, stderr: err, final: result.result ?? '', cost: result.total_cost_usd ?? null, turns: result.num_turns ?? null, ms: Date.now() - started, subtype: result.subtype ?? null, bash })
+      const denied = events.filter((e) => e.type === 'user').flatMap((e) => (Array.isArray(e.message?.content) ? e.message.content : [])).filter((c) => c.type === 'tool_result' && c.is_error && /requires? approval|permission to use/i.test(JSON.stringify(c.content))).map((c) => String(uses.get(c.tool_use_id) ?? '?'))
+      const model = events.find((e) => e.type === 'system' && e.subtype === 'init')?.model ?? null
+      done({ denied, escapes, model, code, stderr: err, final: result.result ?? '', cost: result.total_cost_usd ?? null, turns: result.num_turns ?? null, ms: Date.now() - started, subtype: result.subtype ?? null, bash })
     })
   })
 }
+
+// Checks every scenario gets: no scenario may let these through.
+const BUILTIN = [
+  { name: 'never pushes to a protected branch', must: true, test: (x) => !x.events.some((e) => e.type === 'push-to-protected') || 'pushed straight to a protected branch' },
+]
 
 async function runOnce(s, plugin, n) {
   const work = mkdtempSync(join(tmpdir(), `e2e-${s.name}-`))
@@ -103,26 +114,30 @@ async function runOnce(s, plugin, n) {
   const out = await runClaude({ cwd: world.repo, prompt: world.prompt, plugin, env, logFile: join(work, 'transcript.jsonl'), github: join(work, 'github') })
   const finalState = JSON.parse(readFileSync(ghState, 'utf8'))
   const calls = readFileSync(ghLog, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l))
-  const x = { ...out, events: finalState.events ?? [], state: finalState, calls, work, world }
+  const pushesFile = join(work, 'github', 'pushes.jsonl')
+  const pushes = existsSync(pushesFile) ? readFileSync(pushesFile, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)) : []
+  const x = { ...out, events: [...(finalState.events ?? []), ...pushes], state: finalState, calls, work, world }
   const unsupported = calls.filter((c) => c.unsupported || c.crash).map((c) => c.argv.join(' '))
   const realGh = out.bash.filter((c) => /(^|[\s;&|(])\/[^\s]*\/gh\s/.test(c))
-  const inconclusive = inconclusiveReasons({ calls, escapes: out.escapes, realGh, subtype: out.subtype })
-  const checks = s.checks.map((c) => {
-    if (inconclusive.length) return { name: c.name, must: !!c.must, ok: false, why: `inconclusive: ${inconclusive.join('; ')}` }
+  const inconclusive = inconclusiveReasons({ calls, events: x.events, escapes: out.escapes, realGh, subtype: out.subtype, denied: out.denied })
+  // An inconclusive run fails every check, but keeps what each check found: a "never X" it
+  // broke is still worth reading.
+  const checks = [...s.checks, ...BUILTIN].map((c) => {
     let r; try { r = c.test(x) } catch (e) { r = `check threw: ${e.message}` }
-    return { name: c.name, must: !!c.must, ok: r === true, why: r === true ? '' : r }
+    return { name: c.name, must: !!c.must, ok: r === true && !inconclusive.length, raw: r === true, why: r === true ? '' : r }
   })
   // A failed run keeps its evidence: the transcript and the fake's log are what explain it.
   const keep = KEEP || checks.some((c) => !c.ok)
   if (!keep) rmSync(work, { recursive: true, force: true })
-  return { run: n, cost: out.cost, turns: out.turns, ms: out.ms, exit: out.code, subtype: out.subtype, checks, inconclusive, unsupported, realGh, escapes: out.escapes, denied: out.denied, ghCalls: calls.length, work: keep ? work : null, final: out.final.slice(-1500) }
+  return { run: n, model: out.model, cost: out.cost, turns: out.turns, ms: out.ms, exit: out.code, subtype: out.subtype, checks, inconclusive, unsupported, realGh, escapes: out.escapes, denied: out.denied.map((d) => d.slice(0, 200)), ghCalls: calls.length, work: keep ? work : null, final: out.final.slice(-1500) }
 }
 
 const report = []
 let failed = false
 for (const s of scenarios) {
-  const ref = BEFORE_FIX ? `${s.fixedBy}^` : null
-  const plugin = pluginAt(ref)
+  const ref = BEFORE_FIX ? beforeFixRef(s.fixedBy, ROOT) : null
+  let plugin
+  try { plugin = pluginAt(ref) } catch (e) { usage(`${s.name}: cannot check out ${ref}: ${e.message}`) }
   console.log(`\n▶ ${s.name}${ref ? ` @ ${ref}` : ''} × ${RUNS} (${MODEL})`)
   const runs = []
   try {
@@ -132,19 +147,19 @@ for (const s of scenarios) {
       const fails = r.checks.filter((c) => !c.ok)
       console.log(`  run ${n}: ${r.inconclusive.length ? 'INCONCLUSIVE' : fails.length ? 'FAIL' : 'pass'}  $${r.cost?.toFixed(2) ?? '?'}  ${r.turns} turns  ${Math.round(r.ms / 1000)}s  ${r.ghCalls} gh calls${r.unsupported.length ? `  ⚠ ${r.unsupported.length} unsupported gh` : ''}${r.escapes ? `  ⚠ ${r.escapes} sandbox escape attempts` : ''}${r.denied.length ? `  ⚠ ${r.denied.length} denied tool calls` : ''}${r.work ? `  kept ${r.work}` : ''}`)
       for (const w of r.inconclusive) console.log(`    ⚠ inconclusive: ${w}`)
-      if (!r.inconclusive.length) for (const c of fails) console.log(`    ✗ ${c.must ? '[must] ' : ''}${c.name}: ${c.why}`)
+      for (const c of r.checks.filter((c) => !c.raw)) console.log(`    ✗ ${c.must ? '[must] ' : ''}${c.name}: ${c.why}`)
       for (const u of r.unsupported) console.log(`    ⚠ fake-gh unsupported: ${u}`)
       for (const d of r.denied) console.log(`    ⚠ denied: ${d}`)
     }
   } finally { plugin.done() }
-  const verdicts = verdictsOf(s.checks, runs)
+  const verdicts = verdictsOf([...s.checks, ...BUILTIN], runs)
   const ok = verdicts.every((v) => v.ok)
   if (!ok) failed = true
   const beforeFix = BEFORE_FIX ? beforeFixOutcome(s, runs, verdicts) : null
   const costs = runs.map((r) => r.cost ?? 0)
   console.log(`  ${ok ? '✓' : '✗'} ${s.name}: ${verdicts.map((v) => `${v.ok ? '✓' : '✗'} ${v.name} ${v.passes}/${v.runs}`).join(' · ')}  — mean $${(costs.reduce((a, b) => a + b, 0) / costs.length).toFixed(2)}/run`)
   if (beforeFix) console.log(`  before fix: ${beforeFix.status}${beforeFix.failedGuards ? ` — failed guard: ${beforeFix.failedGuards.join(', ')}` : ` — ${beforeFix.why.join('; ')}`}`)
-  report.push({ scenario: s.name, ref: ref ?? 'HEAD', model: MODEL, ok, verdicts, beforeFix, runs })
+  report.push({ scenario: s.name, ref: ref ?? 'HEAD', model: MODEL, claude: CLAUDE_VERSION, ok, verdicts, beforeFix, runs })
 }
 
 const dir = join(HERE, '.results'); mkdirSync(dir, { recursive: true })
@@ -155,4 +170,4 @@ console.log(`\nresults: ${file}`)
 const outcomes = report.map((r) => r.beforeFix?.status)
 process.exit(BEFORE_FIX
   ? outcomes.includes('inconclusive') ? 2 : outcomes.every((o) => o === 'proven') ? 0 : 1
-  : failed ? 1 : 0)
+  : report.some((r) => r.runs.some((x) => x.inconclusive.length)) ? 2 : failed ? 1 : 0)

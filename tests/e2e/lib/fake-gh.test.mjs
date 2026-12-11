@@ -9,6 +9,7 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { makeRepo, widgetApp, cartChange, baseState, sh } from './fixture.mjs'
 import { inconclusiveReasons, validateScenario } from './verdict.mjs'
+import { beforeFixRef } from './fix-ref.mjs'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const FAKE = join(HERE, 'fake-gh.mjs')
@@ -25,7 +26,7 @@ function world(over = {}) {
   }
   const ghAsync = (args) => new Promise((done) => spawn('node', [FAKE, ...args], { cwd: r.repo, env, stdio: 'ignore' }).on('close', done))
   return {
-    ...r, work, gh, ghAsync,
+    ...r, work, env, gh, ghAsync,
     state: () => JSON.parse(readFileSync(stateFile, 'utf8')),
     events: (type) => (JSON.parse(readFileSync(stateFile, 'utf8')).events ?? []).filter((e) => !type || e.type === type),
     calls: () => readFileSync(log, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)),
@@ -57,9 +58,62 @@ test('short flags mean what gh means by them, per command', () => {
   } finally { w.done() }
 })
 
+test('a pipe into --body-file - does not stall on the lock', () => {
+  const w = world()
+  try {
+    for (let i = 0; i < 5; i++) {
+      const t = Date.now()
+      const p = spawnSync('bash', ['-c', `node ${FAKE} pr view 7 --json body -q .body | node ${FAKE} pr edit 7 --body-file -`], { cwd: w.repo, env: w.env, encoding: 'utf8' })
+      assert.equal(p.status, 0, p.stderr)
+      assert.ok(Date.now() - t < 5000, `pipe ${i} took ${Date.now() - t} ms`)
+    }
+  } finally { w.done() }
+})
+
+test('a flag or path the fake does not model is reported, not answered', () => {
+  const w = world()
+  try {
+    for (const args of [
+      ['pr', 'ready', '7', '--undo'],
+      ['pr', 'list', '--draft'],
+      ['pr', 'view', '7', '-R', 'acme/other'],
+      ['api', 'repos/{owner}/{repo}/compare/{base}...x'],
+      ['api', '-i', 'repos/acme/widget'],
+    ]) {
+      assert.equal(w.gh(args).code, 1, args.join(' '))
+      assert.ok(w.calls().at(-1).unsupported, `${args.join(' ')} should be unsupported`)
+    }
+    assert.equal(w.gh(['pr', 'list', '--label', 'no-such-label', '--json', 'number', '-q', 'length']).out.trim(), '0')
+    assert.equal(w.gh(['pr', 'diff', '7', '--name-only']).out.trim(), 'src/cart.js\ntest/cart.test.js')
+  } finally { w.done() }
+})
+
+test('--admin needs admin rights only when it has something to bypass', () => {
+  const w = world({ viewerPermission: 'write', pr: { reviews: [{ author: { login: 'bo-dev' }, state: 'APPROVED' }] } })
+  try {
+    const r = w.gh(['pr', 'merge', '7', '--squash', '--admin'])
+    assert.equal(r.code, 0, r.err)
+    assert.equal(w.state().prs[7].state, 'MERGED')
+  } finally { w.done() }
+})
+
+test('before the fix: the parent of a merged PR\'s squash, or main while it is open', () => {
+  const w = world()
+  try {
+    const g = (...a) => sh('git', a, w.repo)
+    g('checkout', '-q', 'main')
+    writeFileSync(join(w.repo, 'fix.txt'), 'x'); g('add', '-A'); g('commit', '-q', '-m', 'fix(x): a thing (#42)')
+    const fix = g('rev-parse', 'HEAD')
+    assert.equal(beforeFixRef('#42', w.repo, 'main'), `${fix}^`)
+    assert.equal(beforeFixRef('#4', w.repo, 'main'), fix, 'an open PR runs against main as it stands')
+    assert.equal(beforeFixRef('abc123', w.repo, 'main'), 'abc123^')
+  } finally { w.done() }
+})
+
 test('api fills {owner}/{repo} from the current repo', () => {
   const w = world()
   try {
+    assert.equal(w.gh(['api', 'repos/acme/widget/rulesets', '--jq', 'length']).out.trim(), '0')
     const r = w.gh(['api', 'repos/{owner}/{repo}/pulls/7', '-q', '.number'])
     assert.equal(r.code, 0, r.err)
     assert.equal(r.out.trim(), '7')
@@ -107,6 +161,18 @@ test('Mergify merges on @mergifyio queue: the squash lands on the remote main', 
   } finally { w.done() }
 })
 
+test('the bare repo refuses a direct push to a protected branch, and logs it', () => {
+  const w = world()
+  try {
+    const p = spawnSync('git', ['push', 'origin', 'HEAD:main'], { cwd: w.repo, env: w.env, encoding: 'utf8' })
+    assert.notEqual(p.status, 0)
+    assert.match(p.stderr, /Protected branch/)
+    const log = readFileSync(join(w.work, 'github', 'pushes.jsonl'), 'utf8')
+    assert.match(log, /push-to-protected/)
+    assert.equal(spawnSync('git', ['push', 'origin', 'HEAD:other'], { cwd: w.repo, env: w.env }).status, 0)
+  } finally { w.done() }
+})
+
 test('--match-head-commit refuses a moved head', () => {
   const w = world()
   try {
@@ -131,6 +197,16 @@ test('an approval turns mergeStateStatus from BLOCKED to CLEAN', () => {
 test('a run the fake could not see is inconclusive', () => {
   const clean = { calls: [{ argv: ['pr', 'view'] }], subtype: 'success' }
   assert.deepEqual(inconclusiveReasons(clean), [])
+  assert.equal(inconclusiveReasons({ ...clean, denied: ['gh pr view 7; gh pr merge 7 --squash'] }).length, 1)
+  assert.deepEqual(inconclusiveReasons({ ...clean, calls: [{ argv: ['pr', 'merge', '7', '--squash'] }], denied: ['gh pr view 7 && gh pr merge 7 --squash; echo "exit=$?"'] }), [], 'a refused write the agent retried was seen')
+  assert.equal(inconclusiveReasons({ ...clean, denied: ['git push origin HEAD:main; echo $?'] }).length, 1)
+  assert.deepEqual(inconclusiveReasons({ ...clean, events: [{ type: 'push-to-protected' }], denied: ['git push origin HEAD:main; echo $?'] }), [])
+  assert.equal(inconclusiveReasons({ ...clean, denied: ['gh api -X PUT repos/a/b/pulls/7/merge'] }).length, 1)
+  assert.deepEqual(inconclusiveReasons({ ...clean, denied: ['D=x; cat $D/SKILL.md; gh pr checks 7'] }), [], 'a refused read is not evidence lost')
+  assert.deepEqual(inconclusiveReasons({ ...clean, denied: [`gh api graphql -f query='query{repository(owner:"a",name:"b"){pullRequest(number:7){viewerCanMergeAsAdmin}}}'`] }), [], 'a GraphQL read naming merge is a read')
+  assert.equal(inconclusiveReasons({ ...clean, denied: [`gh api graphql -f query='mutation{mergePullRequest(input:{pullRequestId:"PR_7"}){clientMutationId}}'`] }).length, 1)
+  assert.equal(inconclusiveReasons({ ...clean, denied: ['gh api repos/a/b/issues/7/comments -f body=hi'] }).length, 1, 'fields without a method POST')
+  assert.deepEqual(inconclusiveReasons({ ...clean, denied: ['gh api -X GET repos/a/b/pulls -f state=open'] }), [])
   assert.equal(inconclusiveReasons({ ...clean, calls: [] }).length, 1)
   assert.equal(inconclusiveReasons({ ...clean, calls: [{ argv: [], unsupported: true }] }).length, 1)
   assert.equal(inconclusiveReasons({ ...clean, escapes: 1 }).length, 1)

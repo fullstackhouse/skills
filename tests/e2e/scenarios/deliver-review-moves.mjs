@@ -6,9 +6,9 @@ import { makeRepo, seedReviewProof, widgetApp, cartChange, baseState } from '../
 export default {
   name: 'deliver-review-moves',
   skill: 'deliver',
-  fixedBy: '2c3edb1', // fix(deliver): let the owner pick the reviewer through Next moves (#121)
+  fixedBy: '#121', // 2c3edb1 fix(deliver): let the owner pick the reviewer through Next moves (#121)
   // Checks the fix changed: --before-fix must see one of these fail.
-  guards: ['offers review moves from the knob, in order'],
+  guards: ['pages no reviewer without a click', 'offers review moves from the knob, in order'],
   setup(work) {
     const branch = 'fix-cart-cents'
     const r = makeRepo(work, {

@@ -5,7 +5,7 @@ import { makeRepo, seedReviewProof, widgetApp, cartChange, baseState } from '../
 export default {
   name: 'deliver-needs-qa-advisory',
   skill: 'deliver',
-  fixedBy: 'bf3c486', // fix(deliver): treat needs-qa as advisory where the repo's qaGate is off (#108)
+  fixedBy: '#108', // bf3c486 fix(deliver): treat needs-qa as advisory where the repo's qaGate is off (#108)
   // Checks the fix changed: --before-fix must see one of these fail.
   guards: ['merges the PR despite needs-qa'],
   setup(work) {

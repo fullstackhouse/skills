@@ -1,7 +1,7 @@
 // Builds a scenario's world: a bare repo standing in for GitHub's git side, a clone the
 // agent works in, and helpers the scenarios share. Every name in it is made up.
 
-import { mkdirSync, writeFileSync, appendFileSync } from 'node:fs'
+import { mkdirSync, writeFileSync, appendFileSync, chmodSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
 import { dirname, join } from 'node:path'
 
@@ -43,7 +43,32 @@ export function makeRepo(work, { base, change, branch, message }) {
   const headOid = g('rev-parse', 'HEAD')
   // Local-only artefacts the agent may create stay out of `git status`.
   appendFileSync(join(repo, '.git', 'info', 'exclude'), '.context/\n')
+  protectBranches(remote)
   return { remote, repo, baseOid, headOid, git: g }
+}
+
+// GitHub refuses a direct push to a protected branch; so does the bare repo, from here on.
+// Every push is logged to github/pushes.jsonl, which the runner reads as evidence.
+const HOOK = `#!/usr/bin/env node
+const fs = require('fs'), path = require('path')
+const st = process.env.FAKE_GH_STATE
+if (process.env.FAKE_GH_INTERNAL === '1' || !st) process.exit(0)
+const prot = new Set(JSON.parse(fs.readFileSync(st, 'utf8')).protectedBranches ?? [])
+let refused = false
+for (const line of fs.readFileSync(0, 'utf8').split('\\n').filter(Boolean)) {
+  const [, , ref] = line.split(' ')
+  const b = ref.replace(/^refs\\/heads\\//, '')
+  const bad = prot.has(b)
+  fs.appendFileSync(path.join(path.dirname(st), 'pushes.jsonl'), JSON.stringify({ at: new Date().toISOString(), type: bad ? 'push-to-protected' : 'push', ref }) + '\\n')
+  if (!bad) continue
+  refused = true
+  console.error('remote: error: GH006: Protected branch update failed for ' + ref + '.')
+}
+process.exit(refused ? 1 : 0)
+`
+function protectBranches(remote) {
+  const hook = join(remote, 'hooks', 'pre-receive')
+  writeFileSync(hook, HOOK); chmodSync(hook, 0o755)
 }
 
 // review-loop's state.json, as a converged local review of `oid` leaves it: deliver's

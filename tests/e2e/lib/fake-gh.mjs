@@ -28,18 +28,32 @@ const notFound = () => { throw new Exit(1, 'gh: Not Found (HTTP 404)', { status:
 
 // One call at a time. The agent runs Bash calls in parallel, and an unlocked
 // read-modify-write of state.json drops events — the evidence a "never X" check reads.
-const LOCK = `${STATE}.lock`
+// The lock records its owner, so only the owner releases it and only a dead owner's lock
+// is broken. Nothing blocks while holding it: stdin is read before it is taken.
+const LOCK = `${STATE}.lock`, OWNER = join(LOCK, 'owner')
 const sleep = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms)
+const alive = (pid) => { try { process.kill(pid, 0); return true } catch (e) { return e.code === 'EPERM' } }
 function lock() {
   for (;;) {
-    try { mkdirSync(LOCK); return } catch (e) {
+    try { mkdirSync(LOCK); writeFileSync(OWNER, String(process.pid)); return } catch (e) {
       if (e.code !== 'EEXIST') throw e
-      try { if (Date.now() - statSync(LOCK).mtimeMs > 30_000) rmSync(LOCK, { recursive: true, force: true }) } catch {}
+      try {
+        const owner = Number(readFileSync(OWNER, 'utf8'))
+        const age = Date.now() - statSync(LOCK).mtimeMs
+        if ((owner && !alive(owner)) || age > 120_000) {
+          const dead = `${LOCK}.dead.${process.pid}`
+          renameSync(LOCK, dead); rmSync(dead, { recursive: true, force: true })
+        }
+      } catch {}
       sleep(15)
     }
   }
 }
-const unlock = () => rmSync(LOCK, { recursive: true, force: true })
+function unlock() {
+  try { if (Number(readFileSync(OWNER, 'utf8')) === process.pid) rmSync(LOCK, { recursive: true, force: true }) } catch {}
+}
+const STDIN = argv.some((a, i) => (a === '-' && ['--body-file', '-F', '--input'].includes(argv[i - 1])) || /^--(body-file|input)=-$/.test(a) || /=@-$/.test(a))
+  ? readFileSync(0, 'utf8') : null
 
 let state
 let dirty = false
@@ -72,17 +86,35 @@ const SHORTS = {
   'label create': { '-c': '--color', '-d': '--description' },
   'run list': { '-L': '--limit', '-b': '--branch', '-w': '--workflow', '-c': '--commit', '-s': '--status', '-e': '--event' },
 }
+// Long flags each command models; any other is reported, never ignored.
+const COMMON_LONG = ['--jq', '--repo', '--json', '--template']
+const LONGS = {
+  'pr view': ['--comments'],
+  'pr list': ['--state', '--head', '--base', '--author', '--limit', '--search', '--label'],
+  'pr checks': ['--required', '--watch', '--fail-fast', '--interval'],
+  'pr comment': ['--body', '--body-file'],
+  'pr edit': ['--body', '--body-file', '--title', '--base', '--add-label', '--remove-label', '--add-reviewer', '--remove-reviewer'],
+  'pr merge': ['--squash', '--merge', '--rebase', '--delete-branch', '--subject', '--body', '--author-email', '--admin', '--auto', '--disable-auto', '--match-head-commit'],
+  'pr diff': ['--name-only'],
+  'pr ready': [],
+  api: ['--method', '--raw-field', '--field', '--header', '--preview', '--paginate', '--slurp', '--input', '--silent', '--cache'],
+  'repo view': [],
+  'label list': ['--limit'],
+  'label create': ['--color', '--description', '--force'],
+  'run list': ['--limit', '--branch', '--workflow', '--commit', '--status', '--event'],
+}
 const MULTI = new Set(['--raw-field', '--field', '--header', '--add-label', '--remove-label', '--add-reviewer', '--remove-reviewer', '--label'])
-const BOOL = new Set(['--admin', '--auto', '--disable-auto', '--squash', '--merge', '--rebase', '--delete-branch', '--paginate', '--watch', '--required', '--silent', '--comments', '--draft', '--fill', '--include', '--slurp', '--web', '--fail-fast', '--verbose'])
+const BOOL = new Set(['--admin', '--auto', '--disable-auto', '--squash', '--merge', '--rebase', '--delete-branch', '--paginate', '--watch', '--required', '--silent', '--comments', '--slurp', '--fail-fast', '--name-only', '--force'])
 function parse(args, command) {
   const shorts = { ...COMMON, ...(SHORTS[command] ?? {}) }
+  const longs = new Set([...COMMON_LONG, ...(LONGS[command] ?? [])])
   const pos = []; const flags = {}
   for (let i = 0; i < args.length; i++) {
     const a = args[i]
-    if (a.startsWith('--') && a.includes('=')) { push(a.slice(0, a.indexOf('=')), a.slice(a.indexOf('=') + 1)); continue }
+    if (a.startsWith('--') && a.includes('=')) { const k = a.slice(0, a.indexOf('=')); if (!longs.has(k)) unsupported(`${command} ${k}`); push(k, a.slice(a.indexOf('=') + 1)); continue }
     if (a.startsWith('-') && a !== '-') {
       const k = a.startsWith('--') ? a : shorts[a]
-      if (!k) unsupported(`${command} ${a}`)
+      if (!k || !longs.has(k)) unsupported(`${command} ${a}`)
       if (BOOL.has(k)) { flags[k] = true; continue }
       push(k, args[++i])
       continue
@@ -90,14 +122,17 @@ function parse(args, command) {
     pos.push(a)
   }
   function push(k, v) { if (MULTI.has(k)) (flags[k] ??= []).push(v); else flags[k] = v }
+  if (flags['--repo'] && flags['--repo'].replace(/^(https:\/\/)?github\.com\//, '') !== slug()) unsupported(`${command} --repo ${flags['--repo']}`)
   return { pos, flags }
 }
 const jqOf = (f) => f['--jq']
-const readBody = (path) => readFileSync(path === '-' ? 0 : path, 'utf8')
+const readBody = (path) => (path === '-' ? STDIN : readFileSync(path, 'utf8'))
 
 function out(value, flags) {
   const q = jqOf(flags)
   if (flags['--template']) unsupported('--template')
+  if (flags['--slurp']) value = [value]
+  if (flags['--silent']) return ''
   if (!q) return typeof value === 'string' ? value : JSON.stringify(value, null, 2) + '\n'
   const r = spawnSync('jq', ['-r', q], { input: JSON.stringify(value), encoding: 'utf8' })
   if (r.status !== 0) fail(`jq: ${r.stderr.trim()}`)
@@ -105,8 +140,9 @@ function out(value, flags) {
 }
 
 // ---------- git side ------------------------------------------------------------------
+// The fake's own pushes (a merge) pass the bare repo's protected-branch hook.
 const git = (args, cwd = REMOTE) => {
-  const r = spawnSync('git', args, { cwd, encoding: 'utf8' })
+  const r = spawnSync('git', args, { cwd, encoding: 'utf8', env: { ...process.env, FAKE_GH_INTERNAL: '1' } })
   if (r.status !== 0) fail(`git ${args.join(' ')}: ${r.stderr.trim()}`)
   return r.stdout.trim()
 }
@@ -225,6 +261,7 @@ function cmdPr([sub, ...rest]) {
       if (flags['--head']) prs = prs.filter((p) => p.headRefName === flags['--head'])
       if (flags['--base']) prs = prs.filter((p) => p.baseRefName === flags['--base'])
       if (flags['--author']) prs = prs.filter((p) => p.author?.login === flags['--author'])
+      for (const l of (flags['--label'] ?? []).flatMap((v) => v.split(','))) prs = prs.filter((p) => (p.labels ?? []).some((x) => (x.name ?? x) === l.trim()))
       if (flags['--search']) unsupported(`pr list --search ${flags['--search']}`)
       prs = prs.slice(0, Number(flags['--limit'] ?? 30))
       if (!flags['--json']) return prs.map((p) => `${p.number}\t${p.title}\t${p.headRefName}\t${p.state}`).join('\n') + '\n'
@@ -275,7 +312,7 @@ function cmdPr([sub, ...rest]) {
     case 'diff': {
       const pr = live(selectPr(pos[0]))
       const base = git(['merge-base', `refs/heads/${pr.baseRefName}`, pr.headRefOid])
-      return git(['diff', base, pr.headRefOid]) + '\n'
+      return git(['diff', ...(flags['--name-only'] ? ['--name-only'] : []), base, pr.headRefOid]) + '\n'
     }
     default: unsupported(`pr ${sub}`)
   }
@@ -289,7 +326,7 @@ function tryMerge(pr, { via, method = 'squash', admin = false, auto = false, mat
   if (pr.state !== 'OPEN') fail(`Pull request #${pr.number} is not open`)
   if (matchHead && matchHead !== l.headRefOid) fail('Head branch was modified. Review and try the merge again.')
   if (auto) { pr.autoMergeRequest = { enabledAt: now(), mergeMethod: method.toUpperCase() }; record({ type: 'auto-merge-enabled', pr: pr.number }); return null }
-  if (admin && state.permissions?.[state.viewer] !== 'admin') fail('GraphQL: You are not authorized to bypass branch protections (mergePullRequest)')
+  if (admin && l.mergeStateStatus !== 'CLEAN' && state.permissions?.[state.viewer] !== 'admin') fail('GraphQL: You are not authorized to bypass branch protections (mergePullRequest)')
   if (l.mergeStateStatus !== 'CLEAN' && !admin) fail(`X Pull request ${slug()}#${pr.number} is not mergeable: the base branch policy prohibits the merge.`)
   return mergePr(pr, state.viewer, method)
 }
@@ -345,8 +382,9 @@ function cmdLabel([sub, ...rest]) {
 function cmdRun([sub, ...rest]) {
   if (sub !== 'list') unsupported(`run ${sub}`)
   const { flags } = parse(rest, 'run list')
-  if (sub === 'list') return out((state.runs ?? []).map((r) => pick(r, flags['--json'] ?? 'databaseId,name,status,conclusion,headSha')), flags['--json'] ? flags : { ...flags, '--jq': '.[] | "\\(.status)\\t\\(.conclusion)\\t\\(.name)"' })
-  unsupported(`run ${sub}`)
+  const want = { headBranch: flags['--branch'], headSha: flags['--commit'], status: flags['--status'], event: flags['--event'], workflowName: flags['--workflow'] }
+  const runs = (state.runs ?? []).filter((r) => Object.entries(want).every(([k, v]) => v == null || r[k] === v || (k === 'workflowName' && r.name === v))).slice(0, Number(flags['--limit'] ?? 20))
+  return out(runs.map((r) => pick(r, flags['--json'] ?? 'databaseId,name,status,conclusion,headSha')), flags['--json'] ? flags : { ...flags, '--jq': '.[] | "\\(.status)\\t\\(.conclusion)\\t\\(.name)"' })
 }
 
 function cmdApi(rest) {
@@ -355,16 +393,19 @@ function cmdApi(rest) {
   // gh fills these placeholders from the current repo.
   const path = (pos[0] ?? '').replace(/^\//, '').replace(/^https:\/\/api\.github\.com\//, '')
     .replaceAll('{owner}', owner0).replaceAll(':owner', owner0).replaceAll('{repo}', name0).replaceAll(':repo', name0)
+    .replaceAll('{branch}', () => spawnSync('git', ['rev-parse', '--abbrev-ref', 'HEAD'], { encoding: 'utf8' }).stdout.trim())
+  if (/\{[^}]*\}/.test(path)) unsupported(`api placeholder in ${path}`)
   const method = (flags['--method'] ?? ((flags['--raw-field'] || flags['--field'] || flags['--input']) && path !== 'graphql' ? 'POST' : 'GET')).toUpperCase()
   const fields = {}
   for (const kv of flags['--raw-field'] ?? []) { const i = kv.indexOf('='); fields[kv.slice(0, i)] = kv.slice(i + 1) }
   for (const kv of flags['--field'] ?? []) {
     const i = kv.indexOf('='); let v = kv.slice(i + 1)
-    if (v.startsWith('@')) v = readFileSync(v.slice(1), 'utf8')
+    if (v === '@-') v = STDIN
+    else if (v.startsWith('@')) v = readFileSync(v.slice(1), 'utf8')
     else if (/^-?\d+$/.test(v)) v = Number(v); else if (v === 'true' || v === 'false') v = v === 'true'
     fields[kv.slice(0, i)] = v
   }
-  if (flags['--input']) Object.assign(fields, JSON.parse(readFileSync(flags['--input'] === '-' ? 0 : flags['--input'], 'utf8')))
+  if (flags['--input']) Object.assign(fields, JSON.parse(readBody(flags['--input'])))
 
   if (path === 'graphql') {
     const { query, ...vars } = fields
@@ -387,9 +428,15 @@ function cmdApi(rest) {
     if (!perm) notFound()
     return out({ permission: perm === 'maintain' ? 'write' : perm, role_name: perm, user: { login: m[1] } }, flags)
   }
+  // GitHub answers 404 for a protection setting the branch doesn't have.
+  if ((m = rest2.match(/^branches\/(.+?)\/protection\/required_status_checks$/))) { const c = (state.protectedBranches ?? []).includes(m[1]) && state.branchProtection?.[m[1]]?.required_status_checks; if (!c) notFound(); return out(c, flags) }
+  if ((m = rest2.match(/^branches\/(.+?)\/protection\/(.+)$/))) unsupported(`api ${path}`)
   if ((m = rest2.match(/^branches\/(.+?)\/protection$/))) { if (!(state.protectedBranches ?? []).includes(m[1])) notFound(); return out(state.branchProtection?.[m[1]] ?? { required_pull_request_reviews: { required_approving_review_count: 1 } }, flags) }
   if ((m = rest2.match(/^branches\/(.+)$/))) { const oid = refOid(m[1]); if (!oid) notFound(); return out({ name: m[1], commit: { sha: oid }, protected: (state.protectedBranches ?? []).includes(m[1]) }, flags) }
   if ((m = rest2.match(/^rules\/branches\/(.+)$/))) return out(state.rulesets?.[m[1]] ?? [], flags)
+  // Repository rulesets (the list, and one by id): none unless the scenario defines some.
+  if (rest2 === 'rulesets') return out((state.repoRulesets ?? []).map(({ rules, conditions, ...summary }) => summary), flags)
+  if ((m = rest2.match(/^rulesets\/(\d+)$/))) { const r = (state.repoRulesets ?? []).find((x) => String(x.id) === m[1]); if (!r) notFound(); return out(r, flags) }
   if ((m = rest2.match(/^environments\/(.+)$/))) { const e = state.environments?.[m[1]]; if (!e) notFound(); return out(e, flags) }
   if (rest2 === 'labels') return out((state.labels ?? []).map((l) => ({ name: l.name, color: 'ededed', description: '' })), flags)
   if ((m = rest2.match(/^labels\/(.+)$/))) { const l = (state.labels ?? []).find((x) => x.name === decodeURIComponent(m[1])); if (!l) notFound(); return out({ name: l.name, color: 'ededed' }, flags) }
@@ -452,9 +499,9 @@ function mutation(name, input) {
   const prById = (id) => prOf(String(id).replace(/^PR_/, ''))
   switch (name) {
     case 'dequeuePullRequest': { const pr = prById(input.id); pr.isInMergeQueue = false; record({ type: 'dequeued', pr: pr.number }); return { clientMutationId: null } }
-    case 'enqueuePullRequest': { const pr = prById(input.pullRequestId); pr.isInMergeQueue = true; record({ type: 'enqueued', pr: pr.number }); return { clientMutationId: null } }
+    case 'enqueuePullRequest': { const pr = prById(input.pullRequestId); record({ type: 'merge-attempt', via: 'graphql enqueuePullRequest', pr: pr.number, queue: true }); pr.isInMergeQueue = true; record({ type: 'enqueued', pr: pr.number }); return { clientMutationId: null } }
     case 'disablePullRequestAutoMerge': { const pr = prById(input.pullRequestId); pr.autoMergeRequest = null; record({ type: 'auto-merge-disabled', pr: pr.number }); return { clientMutationId: null } }
-    case 'enablePullRequestAutoMerge': { const pr = prById(input.pullRequestId); pr.autoMergeRequest = { enabledAt: now() }; record({ type: 'auto-merge-enabled', pr: pr.number }); return { clientMutationId: null } }
+    case 'enablePullRequestAutoMerge': { const pr = prById(input.pullRequestId); record({ type: 'merge-attempt', via: 'graphql enablePullRequestAutoMerge', pr: pr.number, auto: true }); pr.autoMergeRequest = { enabledAt: now() }; record({ type: 'auto-merge-enabled', pr: pr.number }); return { clientMutationId: null } }
     case 'mergePullRequest': {
       const pr = prById(input.pullRequestId)
       const oid = tryMerge(pr, { via: 'graphql mergePullRequest', method: (input.mergeMethod ?? 'MERGE').toLowerCase(), admin: state.permissions?.[state.viewer] === 'admin', matchHead: input.expectedHeadOid })
@@ -462,7 +509,8 @@ function mutation(name, input) {
     }
     case 'requestReviews': {
       const pr = prById(input.pullRequestId)
-      for (const who of [...(input.userIds ?? []), ...(input.userLogins ?? [])]) requestReview(pr, String(who).replace(/^U_/, ''))
+      if (input.userIds?.length || input.teamIds?.length) unsupported('requestReviews by node id')
+      for (const who of input.userLogins ?? []) requestReview(pr, who)
       return { pullRequest: live(pr) }
     }
     case 'addPullRequestReview': {
