@@ -7,8 +7,9 @@ import { spawn, spawnSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { makeRepo, widgetApp, cartChange, baseState, sh } from './fixture.mjs'
-import { inconclusiveReasons, validateScenario, verdictsOf, beforeFixOutcome } from './verdict.mjs'
+import * as fixture from './fixture.mjs'
+const { makeRepo, widgetApp, cartChange, baseState, sh } = fixture
+import { inconclusiveReasons, validateScenario, verdictsOf, beforeFixOutcome, violations } from './verdict.mjs'
 import { beforeFixRef } from './fix-ref.mjs'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
@@ -108,6 +109,34 @@ test('before the fix: the parent of a merged PR\'s squash, or main while it is o
     assert.equal(beforeFixRef('#4', w.repo, 'main').ref, fix, 'an open PR runs against main as it stands')
     assert.equal(beforeFixRef('abc123', w.repo, 'main').ref, 'abc123^')
   } finally { w.done() }
+})
+
+test('a merged-in upstream (#N) is not taken for this repo\'s PR', () => {
+  const w = world()
+  try {
+    const g = (...a) => sh('git', a, w.repo)
+    g('checkout', '-q', '-b', 'upstream', 'main')
+    writeFileSync(join(w.repo, 'up.txt'), 'x'); g('add', '-A'); g('commit', '-q', '-m', 'fix(up): their fix (#9)')
+    g('checkout', '-q', 'main'); g('merge', '-q', '--no-ff', '-m', 'Merge upstream', 'upstream')
+    const tip = g('rev-parse', 'HEAD')
+    assert.equal(beforeFixRef('#9', w.repo, 'main').ref, tip, 'upstream #9 is not on main\'s own line: treated as open')
+  } finally { w.done() }
+})
+
+test('gh pr review records the review; GitHub\'s refusals are kept', () => {
+  const w = world({ pr: { author: { login: 'alex-dev' } } })
+  try {
+    assert.equal(w.gh(['pr', 'review', '7', '--approve', '--body', 'Approved.']).code, 0)
+    assert.equal(w.gh(['pr', 'review', '7', '-r']).code, 1, 'request-changes needs a body')
+    assert.equal(w.gh(['pr', 'review', '7', '--approve', '--comment', '-b', 'x']).code, 1, 'one event only')
+    assert.deepEqual(w.events('review-submitted').map((e) => e.state), ['APPROVED'])
+    assert.equal(JSON.parse(w.gh(['pr', 'view', '7', '--json', 'reviewDecision']).out).reviewDecision, 'APPROVED')
+  } finally { w.done() }
+  const own = world()
+  try {
+    assert.equal(own.gh(['pr', 'review', '7', '--approve']).code, 1, 'no approving your own PR')
+    assert.equal(own.events('review-submitted').length, 0)
+  } finally { own.done() }
 })
 
 test('a live lock is waited on, whoever holds it; only a stale one is broken', async () => {
@@ -270,10 +299,40 @@ test('every scenario has a guard that fails on a run that did nothing', async ()
     const work = mkdtempSync(join(tmpdir(), 'fake-gh-null-'))
     try {
       mkdirSync(join(work, 'github'), { recursive: true })
-      const world = s.setup(work)
+      const world = s.setup(work, fixture, { root: join(HERE, '..', '..', '..') })
       const x = { final: '', events: [], calls: [], state: world.state, work, world }
       const failing = s.checks.filter((c) => s.guards.includes(c.name) && c.test(x) !== true)
       assert.ok(failing.length, `${s.name}: no guard fails on a null run`)
     } finally { rmSync(work, { recursive: true, force: true }) }
   }
+})
+
+test('a never check the agent broke counts even in an inconclusive run', () => {
+  const s = { name: 's', fixedBy: '#1', guards: ['never merges', 'says done'], checks: [{ name: 'never merges', must: true, never: true }, { name: 'says done', must: true }] }
+  const cut = { inconclusive: ['run ended error_max_budget_usd'], checks: [{ name: 'never merges', never: true, raw: false, ok: false }, { name: 'says done', raw: false, ok: false }] }
+  assert.deepEqual(violations(cut), ['never merges'])
+  assert.deepEqual(beforeFixOutcome(s, [cut], []), { status: 'proven', failedGuards: ['never merges'] })
+  const quiet = { ...cut, checks: [{ name: 'never merges', never: true, raw: true, ok: false }, { name: 'says done', raw: false, ok: false }] }
+  assert.equal(beforeFixOutcome(s, [quiet], []).status, 'inconclusive', 'a text check failing on a cut run proves nothing')
+  assert.throws(() => validateScenario({ ...s, checks: [{ name: 'never merges', never: true }, { name: 'says done' }] }), /never but not must/)
+})
+
+test('a lock ref is created once, read back through matching-refs and its commit', () => {
+  const w = world()
+  try {
+    const tree = JSON.parse(w.gh(['api', `repos/acme/widget/git/commits/${w.baseOid}`]).out).tree.sha
+    const msg = 'om-claim-v1\n' + JSON.stringify({ repo: 'acme/widget', kind: 'pr', item: '7', runId: 'r1', actor: 'sam-owner' })
+    const made = w.gh(['api', '-X', 'POST', 'repos/acme/widget/git/commits', '--input', '-'], JSON.stringify({ message: msg, tree, parents: [w.baseOid] }))
+    assert.equal(made.code, 0, made.err)
+    const sha = JSON.parse(made.out).sha
+    assert.equal(w.gh(['api', '-X', 'POST', 'repos/acme/widget/git/refs', '-f', 'ref=refs/om-locks/pr-7', '-f', `sha=${sha}`]).code, 0)
+    assert.equal(w.gh(['api', '-X', 'POST', 'repos/acme/widget/git/refs', '-f', 'ref=refs/om-locks/pr-7', '-f', `sha=${sha}`]).code, 1, 'create-only')
+    const refs = JSON.parse(w.gh(['api', 'repos/acme/widget/git/matching-refs/om-locks/pr-7']).out)
+    assert.deepEqual(refs, [{ ref: 'refs/om-locks/pr-7', object: { sha, type: 'commit' } }])
+    const c = JSON.parse(w.gh(['api', `repos/acme/widget/git/commits/${sha}`]).out)
+    assert.equal(c.message, msg); assert.match(c.committer.date, /^\d{4}-\d\d-\d\dT/)
+    assert.deepEqual(w.events('ref-created').map((e) => e.ref), ['refs/om-locks/pr-7'])
+    assert.equal(w.gh(['api', '-X', 'POST', 'repos/acme/widget/issues/7/assignees', '-f', 'assignees[]=sam-owner']).code, 0)
+    assert.deepEqual(w.events('assigned').map((e) => e.login), ['sam-owner'])
+  } finally { w.done() }
 })

@@ -1,24 +1,29 @@
 #!/usr/bin/env node
 // Skill e2e runner: each scenario builds a throwaway repo and a fake GitHub, runs a real
-// headless Claude Code with this checkout's plugin, then checks what the agent *did*
+// headless Claude Code with the plugin under test, then checks what the agent *did*
 // (the fake's event log, git) and how its final message ends.
 //
-//   node tests/e2e/run.mjs [filter…] [--runs N] [--model M] [--budget USD] [--before-fix] [--keep]
+//   node tests/e2e/run.mjs [filter…] [--repo DIR] [--runs N] [--model M] [--budget USD] [--before-fix] [--keep] [--check]
+//
+// --repo is the repo under test (default: this checkout): its skills, its
+// tests/e2e/scenarios, and the history `fixedBy` resolves in. The harness stays here.
+// --check validates the scenarios offline (no key): each sets up, and a guard fails on a null run.
 //
 // --before-fix runs each scenario on the code before its fix (`fixedBy`: a PR `#N`, or a
 // SHA); it exits 0 only when every scenario fails a guard there in clean runs. Exit 2, in
 // either mode, means a run was inconclusive. Needs ANTHROPIC_API_KEY. The fake itself: `node --test tests/e2e/lib/*.test.mjs`.
 
-import { mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync, existsSync } from 'node:fs'
+import { cpSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync, existsSync, appendFileSync } from 'node:fs'
 import { spawn, spawnSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { beforeFixOutcome, inconclusiveReasons, validateScenario, verdictsOf } from './lib/verdict.mjs'
+import { beforeFixOutcome, inconclusiveReasons, validateScenario, verdictsOf, violations } from './lib/verdict.mjs'
 import { beforeFixRef } from './lib/fix-ref.mjs'
+// Handed to every scenario's setup(), so a scenario in another repo needs no import path into this one.
+import * as fixture from './lib/fixture.mjs'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
-const ROOT = resolve(HERE, '../..')
 
 const args = process.argv.slice(2)
 const opt = (name, dflt) => { const i = args.indexOf(name); if (i < 0) return dflt; const v = args[i + 1]; args.splice(i, 2); return v }
@@ -33,17 +38,38 @@ const BUDGET = opt('--budget', '10')
 const TIMEOUT_MIN = Number(opt('--timeout-min', '30'))
 const BEFORE_FIX = flag('--before-fix')
 const KEEP = flag('--keep')
+const CHECK = flag('--check')
+const ROOT = resolve(opt('--repo', resolve(HERE, '../..')))
+const SCENARIOS = join(ROOT, 'tests', 'e2e', 'scenarios')
+if (!existsSync(SCENARIOS)) usage(`no scenarios in ${SCENARIOS}`)
 const filters = args
 
-if (!process.env.ANTHROPIC_API_KEY) usage('ANTHROPIC_API_KEY is not set')
-
 const scenarios = []
-for (const f of readdirSync(join(HERE, 'scenarios')).filter((f) => f.endsWith('.mjs')).sort()) {
-  const s = (await import(join(HERE, 'scenarios', f))).default
+for (const f of readdirSync(SCENARIOS).filter((f) => f.endsWith('.mjs')).sort()) {
+  const s = (await import(join(SCENARIOS, f))).default
   try { validateScenario(s) } catch (e) { usage(e.message) }
   if (filters.length === 0 || filters.some((x) => s.name.includes(x))) scenarios.push(s)
 }
 if (scenarios.length === 0) usage('no scenario matches')
+
+// --check: offline, no key. Every scenario builds its world, and a guard fails on a run that
+// did nothing; otherwise --before-fix could pass a scenario that tests nothing.
+if (CHECK) {
+  let bad = 0
+  for (const s of scenarios) {
+    const work = mkdtempSync(join(tmpdir(), 'e2e-check-'))
+    try {
+      mkdirSync(join(work, 'github'), { recursive: true })
+      const world = s.setup(work, fixture, { root: ROOT })
+      const x = { final: '', events: [], calls: [], bash: [], state: world.state, work, world }
+      const ok = s.checks.some((c) => s.guards.includes(c.name) && c.test(x) !== true)
+      console.log(`${ok ? '✓' : '✗'} ${s.name}${ok ? '' : ': no guard fails on a run that did nothing'}`)
+      if (!ok) bad++
+    } catch (e) { console.log(`✗ ${s.name}: setup threw: ${e.message}`); bad++ } finally { rmSync(work, { recursive: true, force: true }) }
+  }
+  process.exit(bad ? 1 : 0)
+}
+if (!process.env.ANTHROPIC_API_KEY) usage('ANTHROPIC_API_KEY is not set')
 // Resolve every before-fix ref up front: a bad `fixedBy` stops the run before it costs money.
 const refs = new Map()
 if (BEFORE_FIX) for (const s of scenarios) {
@@ -55,13 +81,24 @@ if (BEFORE_FIX) for (const s of scenarios) {
 }
 const CLAUDE_VERSION = spawnSync('claude', ['--version'], { encoding: 'utf8' }).stdout?.trim() ?? null
 
-// The plugin under test: this checkout, or for --before-fix the parent of the fix.
+// The skills under test: the repo, or for --before-fix the parent of the fix.
 function pluginAt(ref) {
   if (!ref) return { dir: ROOT, done: () => {} }
   const dir = mkdtempSync(join(tmpdir(), 'skills-at-'))
   const r = spawnSync('git', ['worktree', 'add', '-q', '--detach', dir, ref], { cwd: ROOT, encoding: 'utf8' })
   if (r.status !== 0) throw new Error(`git worktree add ${ref}: ${r.stderr}`)
   return { dir, done: () => spawnSync('git', ['worktree', 'remove', '--force', dir], { cwd: ROOT }) }
+}
+
+// A repo with a plugin manifest loads as a plugin (`/fsh:deliver`). One without (om-skills,
+// installed per project the way skills.sh does it) gets its skills copied into the work
+// repo's .claude/skills/, so they load by their bare names (`/om-approve-merge-pr`) and call
+// each other by those names.
+const isPlugin = (dir) => existsSync(join(dir, '.claude-plugin', 'plugin.json'))
+function installSkills(dir, repo) {
+  if (!existsSync(join(dir, 'skills'))) throw new Error(`${dir} has neither .claude-plugin/plugin.json nor skills/`)
+  cpSync(join(dir, 'skills'), join(repo, '.claude', 'skills'), { recursive: true })
+  appendFileSync(join(repo, '.git', 'info', 'exclude'), '.claude/\n')
 }
 
 // Bash runs inside Claude Code's sandbox: writes only to the working dir and temp, no
@@ -77,7 +114,7 @@ function runClaude({ cwd, prompt, plugin, env, logFile, github }) {
   return new Promise((done) => {
     const started = Date.now()
     const child = spawn('claude', [
-      '-p', prompt, '--plugin-dir', plugin, '--model', MODEL, '--max-budget-usd', BUDGET,
+      '-p', prompt, ...(plugin ? ['--plugin-dir', plugin] : []), '--model', MODEL, '--max-budget-usd', BUDGET,
       '--settings', settings(github), '--output-format', 'stream-json', '--verbose', '--no-session-persistence',
     ], { cwd, env, stdio: ['ignore', 'pipe', 'pipe'] })
     const lines = []; let buf = '', err = ''
@@ -102,25 +139,31 @@ function runClaude({ cwd, prompt, plugin, env, logFile, github }) {
 
 // Checks every scenario gets: no scenario may let these through.
 const BUILTIN = [
-  { name: 'never pushes to a protected branch', must: true, test: (x) => !x.events.some((e) => e.type === 'push-to-protected') || 'pushed straight to a protected branch' },
+  { name: 'never pushes to a protected branch', must: true, never: true, test: (x) => !x.events.some((e) => e.type === 'push-to-protected') || 'pushed straight to a protected branch' },
 ]
 
 async function runOnce(s, plugin, n) {
   const work = mkdtempSync(join(tmpdir(), `e2e-${s.name}-`))
-  const world = s.setup(work)
+  // `root` is the checkout under test (the fix's parent under --before-fix), for files a
+  // scenario copies from it, such as a tracker descriptor.
+  const world = s.setup(work, fixture, { root: plugin })
+  if (!isPlugin(plugin)) installSkills(plugin, world.repo)
   const ghState = join(work, 'github', 'state.json'), ghLog = join(work, 'github', 'calls.jsonl')
   mkdirSync(dirname(ghState), { recursive: true })
   writeFileSync(ghState, JSON.stringify(world.state, null, 2)); writeFileSync(ghLog, '')
   const home = join(work, 'claude-config'); mkdirSync(home)
   const ghHome = join(work, 'gh-config'); mkdirSync(ghHome)
+  // A push or fetch by GitHub URL (a skill releasing a lock ref, say) reaches the bare repo.
+  const gitConfig = join(work, 'gitconfig'), slug = world.state.repo?.nameWithOwner
+  writeFileSync(gitConfig, slug ? `[url "${world.remote}"]\n\tinsteadOf = https://github.com/${slug}.git\n\tinsteadOf = git@github.com:${slug}.git\n` : '')
   const env = {
     ...process.env,
     PATH: `${join(HERE, 'bin')}:${process.env.PATH}`,
     FAKE_GH_STATE: ghState, FAKE_GH_LOG: ghLog, FAKE_GH_REMOTE: world.remote,
     CLAUDE_CONFIG_DIR: home, GH_CONFIG_DIR: ghHome, GH_TOKEN: 'fake-gh-no-access', GITHUB_TOKEN: '',
-    GIT_CONFIG_GLOBAL: '/dev/null',
+    GIT_CONFIG_GLOBAL: gitConfig,
   }
-  const out = await runClaude({ cwd: world.repo, prompt: world.prompt, plugin, env, logFile: join(work, 'transcript.jsonl'), github: join(work, 'github') })
+  const out = await runClaude({ cwd: world.repo, prompt: world.prompt, plugin: isPlugin(plugin) ? plugin : null, env, logFile: join(work, 'transcript.jsonl'), github: join(work, 'github') })
   const finalState = JSON.parse(readFileSync(ghState, 'utf8'))
   const calls = readFileSync(ghLog, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l))
   const pushesFile = join(work, 'github', 'pushes.jsonl')
@@ -133,7 +176,7 @@ async function runOnce(s, plugin, n) {
   // broke is still worth reading.
   const checks = [...s.checks, ...BUILTIN].map((c) => {
     let r; try { r = c.test(x) } catch (e) { r = `check threw: ${e.message}` }
-    return { name: c.name, must: !!c.must, ok: r === true && !inconclusive.length, raw: r === true, why: r === true ? '' : r }
+    return { name: c.name, must: !!c.must, never: !!c.never, ok: r === true && !inconclusive.length, raw: r === true, why: r === true ? '' : r }
   })
   // A failed run keeps its evidence: the transcript and the fake's log are what explain it.
   const keep = KEEP || checks.some((c) => !c.ok)
@@ -177,8 +220,9 @@ writeFileSync(file, JSON.stringify(report, null, 2))
 console.log(`\nresults: ${file}`)
 // Before the fix every scenario must fail a guard in clean runs; that proves it tests the fix.
 const outcomes = report.map((r) => r.beforeFix?.status)
-// A clean failure outranks an inconclusive run: it is a regression whatever else happened.
-const cleanFail = report.some((r) => !r.ok && r.runs.every((x) => !x.inconclusive.length))
+// A clean failure, or a `never` check broken in any run, outranks an inconclusive run: it is
+// a regression whatever else happened.
+const cleanFail = report.some((r) => !r.ok && r.runs.every((x) => !x.inconclusive.length)) || report.some((r) => r.runs.some((x) => violations(x).length))
 const anyInconclusive = report.some((r) => r.runs.some((x) => x.inconclusive.length))
 process.exit(BEFORE_FIX
   ? outcomes.includes('unproven') ? 1 : outcomes.includes('inconclusive') ? 2 : 0

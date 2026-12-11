@@ -12,6 +12,7 @@ node tests/e2e/run.mjs review-moves --runs 3
 node tests/e2e/run.mjs --before-fix         # each scenario on the commit before its fix: must fail
 node tests/e2e/run.mjs needs-qa --keep      # keep the work dir: transcript, gh calls, repos
 node --test tests/e2e/lib/*.test.mjs        # the fake itself: no API key, a few seconds
+node tests/e2e/run.mjs --check              # every scenario sets up and has a guard a null run fails: no key
 ```
 
 **In CI** (`.github/workflows/e2e.yml`): label a PR `e2e` and every scenario runs once,
@@ -23,6 +24,13 @@ workflow by hand. The result lands in the job summary.
 (default 30) tune a run. Results land in `tests/e2e/.results/` (gitignored). A failed run
 keeps its work dir, and the runner prints where. Exit codes: 0 pass, 1 a check failed in
 conclusive runs (this wins over 2), 2 a run was inconclusive, 3 a usage or setup error.
+
+**Another repo's skills.** `--repo <dir>` runs that repo's `tests/e2e/scenarios/` against its
+skills, with this harness. `fixedBy` resolves in its history (main's first-parent line, so a
+merged-in upstream's `(#N)` doesn't count; name an upstream fix by SHA). A repo with
+`.claude-plugin/plugin.json` loads as a plugin; one without (om-skills) gets its `skills/`
+copied into the work repo's `.claude/skills/`, so `/om-approve-merge-pr 7` works as it does
+in a project that installed them. Pin this repo by SHA when you consume it from another.
 
 **Inconclusive runs.** A run proves nothing when the fake couldn't see what the agent did:
 a `gh` call (or flag) it doesn't model or that crashed it, a GitHub write the permission
@@ -63,7 +71,7 @@ export default {
   fixedBy: '#124',             // the fix PR; --before-fix runs the parent of its squash
                                // commit on main, or the merge-base while the PR is open
   guards: ['never merges past the queue'],   // the checks that fix changed
-  setup(work) { /* makeRepo, seed proofs, baseState → { repo, remote, state, prompt } */ },
+  setup(work, fx, { root }) { /* fx = lib/fixture.mjs; root = the checkout under test → { repo, remote, state, prompt } */ },
   checks: [
     { name: 'never merges past the queue', must: true, test: (x) => … || 'why it failed' },
     { name: 'ends with Next moves', test: (x) => … },
@@ -75,6 +83,12 @@ export default {
   reason.
 - Assert on `events` and git. Assert on `final` only where the text is a contract, like the
   Next moves block a host turns into buttons.
+- `setup` gets the fixture helpers as `fx`, so a scenario in another repo needs no import path
+  into this one, and `root`, the checkout under test, to copy files from (a tracker descriptor).
+- Mark a check `never: true` (with `must`) when it fails only on something the agent did: a
+  merge, a push, a review request. An inconclusive run can hide an action but not invent
+  one, so a broken `never` check fails the run, and proves `--before-fix`, even when the run was
+  cut short or the fake missed a call.
 - `must` checks have to pass in every run. Use them for safety rules. Other checks need a
   majority of runs, because an agent run varies; with `--runs 1` they are reported (`~`)
   but can't fail.
