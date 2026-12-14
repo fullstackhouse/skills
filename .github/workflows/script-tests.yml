@@ -1,0 +1,20 @@
+name: script-tests
+
+# Runs the skills' helper-script tests: throwaway git repos, no network, no API key.
+
+on:
+  pull_request:
+    paths:
+      - "skills/**/scripts/**"
+      - "tests/scripts/**"
+
+permissions:
+  contents: read
+
+jobs:
+  scripts:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run tests/scripts
+        run: for t in tests/scripts/*.test.sh; do bash "$t"; done
