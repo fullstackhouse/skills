@@ -361,12 +361,15 @@ Run the touched packages' checks IN PARALLEL where independent. These are the sa
 - **Targeted tests** — the unit/integration tests closest to the diff. **Never run a full suite as a pre-push gate** — it's far too slow; CI owns full suites. Pick the test files closest to the change.
 - **e2e** — run ONLY the spec(s) directly related to the change. The full e2e suite is too slow for a pre-push gate. If this is a user-facing feature change and there's no e2e spec for it, the change isn't ready — write one (don't ship user-facing behavior without an e2e, and don't mark a planned e2e "optional").
 - **Infra** (if touched) — format + validate the changed config (e.g. `tofu fmt`/`tofu validate`). Never `apply` from this skill.
+- **The repo's own pre-push list** — when its agent docs name checks to run before every push (a `checks:local` script, say), run them whole, skipping any full-suite command in it (hard rule 3).
 
 If any check fails: fix it, re-run, then commit. Keep history clean — squash fixups into the commit they belong to where reasonable.
 
+**Run Phase 2 again before every later push**: after Phase 3's review fixes, a CI or QA fix, a base update, a fix during an [update after approval](#update-after-approval). Use the same scope as the first run (Phase 1's diff against the PR's base), the repo's pre-push list included. Typecheck alone is not that: a fix that compiles still breaks the unit test beside it, and review-loop's scoped gate runs only per-package checks. Skip it only on [proof](#proof) for HEAD, or on step 8's clean base update that passes [same change](#same-change). review-loop's `bot` source pushes its own rounds with only its scoped gate; run this once it returns, before your next push.
+
 **Skip on proof:** a green CI on a head with this patch-id, or this session's own run of these checks on one, covers them ([Proof](#proof)).
 
-Phase 3's `--gate scoped` resolves to this same set, from this same repo config — nothing is handed over, both derive it independently. So getting the repo's documented commands right is what keeps the loop from running a check the repo doesn't have, or the full suite hard rule 3 forbids.
+Phase 3's `--gate scoped` resolves to this same set's per-package checks (not the repo's pre-push list, which the later-push rule above re-runs), from this same repo config — nothing is handed over, both derive it independently. So getting the repo's documented commands right is what keeps the loop from running a check the repo doesn't have, or the full suite hard rule 3 forbids.
 
 ### 2b. Confidentiality gate — only if this repo is not the sole audience
 
@@ -433,6 +436,8 @@ git diff "$BASE_REF"...HEAD | grep -inE "$TERMS"
 git log "$BASE_REF"..HEAD --format='%B' | grep -inE "$TERMS"
 ```
 
+Then run Phase 2 again if Phase 3 committed anything, as its later-push rule says.
+
 Commit any work made during the checks and the review loop under the same authorship as the branch's existing commits. Use Conventional Commits.
 
 The loop already committed its own rounds, one per round — leave those as they are rather than squashing them into a single "review fixes" commit; the per-round shape is what makes the curve legible in `git log`.
@@ -492,12 +497,12 @@ If a check genuinely fails, **fix it and keep going** — don't stop and hand ba
 
 1. Pull the failing job's logs: `gh run view <run-id> --log-failed` (use `gh pr checks <N> --json` to find the run id).
 2. Diagnose the root cause. Common buckets:
-   - **Lint / typecheck / format** — a Phase 2 check that should have been caught locally. Run it locally now, fix, push. Then ask why Phase 2 missed it (skipped a package? formatted but didn't lint?) so it doesn't recur this run.
-   - **Unit / integration tests** — reproduce locally with the exact same command CI ran, fix the underlying code or test, push.
+   - **Lint / typecheck / format** — a Phase 2 check that should have been caught locally. Run it locally now and fix it. Then ask why Phase 2 missed it (skipped a package? formatted but didn't lint?) so it doesn't recur this run.
+   - **Unit / integration tests** — reproduce locally with the exact same command CI ran, and fix the underlying code or test.
    - **e2e flake** — re-run the failed job once (`gh run rerun <run-id> --failed`). If it fails a second time on the same spec with the same fingerprint, it's not a flake — diagnose properly (a `flake-hunt` skill exists for this; invoke it if the failure looks genuinely race-y). Never paper over with retries/skip/timeout.
    - **Migration / DB** — run the repo's migration check; if a manual migration is missing a snapshot/state update, fix per the repo's docs.
    - **Infra** — fix the config, re-run format + validate locally.
-3. Push the fix, after [disarm](#disarm) under a Deliver click. CI restarts; loop back to monitoring.
+3. Run Phase 2 again as its later-push rule says, then push the fix, after [disarm](#disarm) under a Deliver click. CI restarts; loop back to monitoring.
 
 **Under `--review-rounds 0` there is no re-review** — Phase 3 was skipped, so there is no invocation to repeat and no `reviewed_oid` to invalidate. Fix CI as normal, and name the fix in Phase 8 as code no reviewer has read. The rest of this paragraph applies only when Phase 3 actually ran.
 
