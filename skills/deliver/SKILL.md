@@ -361,8 +361,11 @@ Run the touched packages' checks IN PARALLEL where independent. These are the sa
 - **Targeted tests** — the unit/integration tests closest to the diff. **Never run a full suite as a pre-push gate** — it's far too slow; CI owns full suites. Pick the test files closest to the change.
 - **e2e** — run ONLY the spec(s) directly related to the change. The full e2e suite is too slow for a pre-push gate. If this is a user-facing feature change and there's no e2e spec for it, the change isn't ready — write one (don't ship user-facing behavior without an e2e, and don't mark a planned e2e "optional").
 - **Infra** (if touched) — format + validate the changed config (e.g. `tofu fmt`/`tofu validate`). Never `apply` from this skill.
+- **The repo's own pre-push list** — when its agent docs name checks to run before every push (a `checks:local` script, a release-title check before `gh pr create`), run them as written.
 
 If any check fails: fix it, re-run, then commit. Keep history clean — squash fixups into the commit they belong to where reasonable.
+
+**Every later commit re-runs Phase 2 for what it touches, before its push**: a CI, QA or review fix, a base merge, an update after approval. Typecheck alone is not that: a fix that compiles still breaks the unit test beside it. Scope it from the files the commit changes (`git diff --name-only <last-pushed-head> HEAD`); for a base merge, from the branch's own diff against the new base (`git diff --name-only origin/<base>...HEAD`), since the base's changes are proven on the base.
 
 **Skip on proof:** a green CI on a head with this patch-id, or this session's own run of these checks on one, covers them ([Proof](#proof)).
 
@@ -497,7 +500,7 @@ If a check genuinely fails, **fix it and keep going** — don't stop and hand ba
    - **e2e flake** — re-run the failed job once (`gh run rerun <run-id> --failed`). If it fails a second time on the same spec with the same fingerprint, it's not a flake — diagnose properly (a `flake-hunt` skill exists for this; invoke it if the failure looks genuinely race-y). Never paper over with retries/skip/timeout.
    - **Migration / DB** — run the repo's migration check; if a manual migration is missing a snapshot/state update, fix per the repo's docs.
    - **Infra** — fix the config, re-run format + validate locally.
-3. Push the fix, after [disarm](#disarm) under a Deliver click. CI restarts; loop back to monitoring.
+3. Re-run Phase 2 for what the fix touches, then push it, after [disarm](#disarm) under a Deliver click. CI restarts; loop back to monitoring.
 
 **Under `--review-rounds 0` there is no re-review** — Phase 3 was skipped, so there is no invocation to repeat and no `reviewed_oid` to invalidate. Fix CI as normal, and name the fix in Phase 8 as code no reviewer has read. The rest of this paragraph applies only when Phase 3 actually ran.
 
