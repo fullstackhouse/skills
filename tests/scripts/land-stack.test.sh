@@ -39,7 +39,9 @@ check "prefix no conventional title" 1 "$rc"
 # A stray commit is extra until listed as a fix.
 commit_file g x "chore: budget"; F=$(git rev-parse HEAD)
 run "$S" verify main p1 p2 p3
-check "verify extra" "1" "$rc"
+check "verify extra" "1|extra $F chore: budget" "$rc|$out"
+run "$S" verify main p1 "fix:deadbeef"
+check "verify unknown fix" 2 "$rc"
 run "$S" verify main p1 p2 p3 "fix:$F"
 check "verify fix" "0|fix $F" "$rc|$out"
 
@@ -62,6 +64,14 @@ run "$S" build main '#1=a' '#2=b'
 check "build after resolution" 0 "$rc"
 run "$S" verify main a b
 check "verify resolution" "0|1" "$rc|$(grep -c '^resolution' <<<"$out")"
+
+# An octopus merge is extra: build never makes one, so nobody reviewed it.
+repo
+git switch -qc o1; commit_file y1 1 "feat: o1"
+git switch -qc o2 main; commit_file y2 2 "feat: o2"
+git switch -qc land main; git merge -q --no-ff --no-edit o1 o2 >/dev/null
+run "$S" verify main o1 o2
+check "verify octopus" 1 "$rc"
 
 # prefix keeps the `!` on a long history (no SIGPIPE).
 repo
