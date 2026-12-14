@@ -365,7 +365,7 @@ Run the touched packages' checks IN PARALLEL where independent. These are the sa
 
 If any check fails: fix it, re-run, then commit. Keep history clean — squash fixups into the commit they belong to where reasonable.
 
-**Before every push, re-run Phase 2 for what changed since it last passed**: Phase 3's review fixes, a CI or QA fix, a base update, a fix during an [update after approval](#update-after-approval). Typecheck alone is not that: a fix that compiles still breaks the unit test beside it, and review-loop's scoped gate runs only per-package checks. Scope it by the files changed since that pass (`git diff --name-only <passed> HEAD`). When those commits include a base update (a merge of the base, a rebase onto it, a merged parent), scope by the branch's own diff against the freshly fetched base instead (`git diff --name-only origin/<base>...HEAD`, `<base>` being the PR's `baseRefName`), since the base's changes are proven on the base. The repo's pre-push list runs whole whenever HEAD moved. A clean base update that passes [same change](#same-change) keeps its proof.
+**Before every push, re-run Phase 2 for what changed since it last passed**: Phase 3's review fixes, a CI or QA fix, a base update, a fix during an [update after approval](#update-after-approval). Typecheck alone is not that: a fix that compiles still breaks the unit test beside it, and review-loop's scoped gate runs only per-package checks. `<passed>` is the head whose Phase 2 [proof](#proof) holds: this session's last passing run, or the CI-green head; with none, run Phase 2 on the branch's whole diff. Scope by `git diff --name-only <passed> HEAD`. When the commits since include a base update (a merge of the base, a rebase onto it, a merged parent), scope instead by the branch's own diff against the base it lands on, fetched first: `git fetch origin <base> && git diff --name-only origin/<base>...HEAD`, `<base>` being `BASE_REF` (`<onto>` on rebase-and-prove). The repo's pre-push list runs whole whenever this rule re-runs anything. A base update that leaves the patch-id unchanged keeps its proof and re-runs nothing.
 
 **Skip on proof:** a green CI on a head with this patch-id, or this session's own run of these checks on one, covers them ([Proof](#proof)).
 
@@ -500,7 +500,7 @@ If a check genuinely fails, **fix it and keep going** — don't stop and hand ba
    - **e2e flake** — re-run the failed job once (`gh run rerun <run-id> --failed`). If it fails a second time on the same spec with the same fingerprint, it's not a flake — diagnose properly (a `flake-hunt` skill exists for this; invoke it if the failure looks genuinely race-y). Never paper over with retries/skip/timeout.
    - **Migration / DB** — run the repo's migration check; if a manual migration is missing a snapshot/state update, fix per the repo's docs.
    - **Infra** — fix the config, re-run format + validate locally.
-3. Re-run Phase 2 for what the fix touches, then push it, after [disarm](#disarm) under a Deliver click. CI restarts; loop back to monitoring.
+3. Re-run Phase 2 as its before-every-push rule says, then push the fix, after [disarm](#disarm) under a Deliver click. CI restarts; loop back to monitoring.
 
 **Under `--review-rounds 0` there is no re-review** — Phase 3 was skipped, so there is no invocation to repeat and no `reviewed_oid` to invalidate. Fix CI as normal, and name the fix in Phase 8 as code no reviewer has read. The rest of this paragraph applies only when Phase 3 actually ran.
 
