@@ -14,7 +14,8 @@ read from the *remote*: the poll gates on `gh pr view --json headRefOid`. A roun
 locally and does not push re-requests a review of byte-identical code — the same findings
 come back, dedupe reads them as "the fix didn't take", and the source either grinds to its
 cap or records convergence against a HEAD that predates every fix it made. So: **commit,
-fast-forward push, and only then reply, resolve, and re-request.** Never force-push; if the
+run the pre-push list (SKILL.md Phase 7), fast-forward push, and only then reply, resolve,
+and re-request.** Never force-push; if the
 push is rejected as non-fast-forward, stop and report it — someone else moved the branch.
 
 ## Before the round

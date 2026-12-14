@@ -365,7 +365,7 @@ Run the touched packages' checks IN PARALLEL where independent. These are the sa
 
 If any check fails: fix it, re-run, then commit. Keep history clean — squash fixups into the commit they belong to where reasonable.
 
-**Run Phase 2 again before every later push**: after Phase 3's review fixes, a CI or QA fix, a base update, a fix during an [update after approval](#update-after-approval). Use the same scope as the first run (Phase 1's diff against the PR's base), the repo's pre-push list included. Typecheck alone is not that: a fix that compiles still breaks the unit test beside it, and review-loop's scoped gate runs only per-package checks. Skip it only on [proof](#proof) for HEAD, or on step 8's clean base update that passes [same change](#same-change). review-loop's `bot` source pushes its own rounds with only its scoped gate; run this once it returns, before your next push.
+**Run Phase 2 again before every later push**: after Phase 3's review fixes, a CI or QA fix, a base update, a fix during an [update after approval](#update-after-approval). Use the same scope as the first run (Phase 1's diff against the PR's base), the repo's pre-push list included. Typecheck alone is not that: a fix that compiles still breaks the unit test beside it, and review-loop's `local` scoped gate runs only per-package checks. Skip it only on [proof](#proof) for HEAD, or on step 8's clean base update that passes [same change](#same-change). review-loop's `bot` source runs the pre-push list before each push of its own rounds; run this once it returns, before your next push.
 
 **Skip on proof:** a green CI on a head with this patch-id, or this session's own run of these checks on one, covers them ([Proof](#proof)).
 
