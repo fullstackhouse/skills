@@ -365,11 +365,11 @@ Run the touched packages' checks IN PARALLEL where independent. These are the sa
 
 If any check fails: fix it, re-run, then commit. Keep history clean — squash fixups into the commit they belong to where reasonable.
 
-**Before every push, re-run Phase 2 for what changed since it last passed**: Phase 3's review fixes, a CI or QA fix, a base update, a fix during an [update after approval](#update-after-approval). Typecheck alone is not that: a fix that compiles still breaks the unit test beside it, and review-loop's scoped gate runs only per-package checks. `<passed>` is the head whose Phase 2 [proof](#proof) holds: this session's last passing run, or the CI-green head; with none, run Phase 2 on the branch's whole diff. Scope by `git diff --name-only <passed> HEAD`. When the commits since include a base update (a merge of the base, a rebase onto it, a merged parent), scope instead by the branch's own diff against the base it lands on, fetched first: `git fetch origin <base> && git diff --name-only origin/<base>...HEAD`, `<base>` being `BASE_REF` (`<onto>` on rebase-and-prove). The repo's pre-push list runs whole whenever this rule re-runs anything. A base update that leaves the patch-id unchanged keeps its proof and re-runs nothing.
+**Run Phase 2 again before every later push**: after Phase 3's review fixes, a CI or QA fix, a base update, a fix during an [update after approval](#update-after-approval). Use the same scope as the first run (Phase 1's diff against the PR's base), the repo's pre-push list included. Typecheck alone is not that: a fix that compiles still breaks the unit test beside it, and review-loop's scoped gate runs only per-package checks. Skip it only on [proof](#proof) for HEAD, or on step 8's clean base update that passes [same change](#same-change). review-loop's `bot` source pushes its own rounds with only its scoped gate; run this once it returns, before your next push.
 
 **Skip on proof:** a green CI on a head with this patch-id, or this session's own run of these checks on one, covers them ([Proof](#proof)).
 
-Phase 3's `--gate scoped` resolves to this same set's per-package checks (not the repo's pre-push list, which the rule above re-runs before each push), from this same repo config — nothing is handed over, both derive it independently. So getting the repo's documented commands right is what keeps the loop from running a check the repo doesn't have, or the full suite hard rule 3 forbids.
+Phase 3's `--gate scoped` resolves to this same set's per-package checks (not the repo's pre-push list, which the later-push rule above re-runs), from this same repo config — nothing is handed over, both derive it independently. So getting the repo's documented commands right is what keeps the loop from running a check the repo doesn't have, or the full suite hard rule 3 forbids.
 
 ### 2b. Confidentiality gate — only if this repo is not the sole audience
 
@@ -436,6 +436,8 @@ git diff "$BASE_REF"...HEAD | grep -inE "$TERMS"
 git log "$BASE_REF"..HEAD --format='%B' | grep -inE "$TERMS"
 ```
 
+Then run Phase 2 again if Phase 3 committed anything, as its later-push rule says.
+
 Commit any work made during the checks and the review loop under the same authorship as the branch's existing commits. Use Conventional Commits.
 
 The loop already committed its own rounds, one per round — leave those as they are rather than squashing them into a single "review fixes" commit; the per-round shape is what makes the curve legible in `git log`.
@@ -500,7 +502,7 @@ If a check genuinely fails, **fix it and keep going** — don't stop and hand ba
    - **e2e flake** — re-run the failed job once (`gh run rerun <run-id> --failed`). If it fails a second time on the same spec with the same fingerprint, it's not a flake — diagnose properly (a `flake-hunt` skill exists for this; invoke it if the failure looks genuinely race-y). Never paper over with retries/skip/timeout.
    - **Migration / DB** — run the repo's migration check; if a manual migration is missing a snapshot/state update, fix per the repo's docs.
    - **Infra** — fix the config, re-run format + validate locally.
-3. Re-run Phase 2 as its before-every-push rule says, then push the fix, after [disarm](#disarm) under a Deliver click. CI restarts; loop back to monitoring.
+3. Run Phase 2 again as its later-push rule says, then push the fix, after [disarm](#disarm) under a Deliver click. CI restarts; loop back to monitoring.
 
 **Under `--review-rounds 0` there is no re-review** — Phase 3 was skipped, so there is no invocation to repeat and no `reviewed_oid` to invalidate. Fix CI as normal, and name the fix in Phase 8 as code no reviewer has read. The rest of this paragraph applies only when Phase 3 actually ran.
 
