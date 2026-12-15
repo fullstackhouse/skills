@@ -1,6 +1,6 @@
 ---
 name: deliver
-description: Deliver the work on the current branch, or an existing PR, to a level — run all relevant local checks (lint/typecheck/tests), get the change reviewed and fixed locally through the review-loop skill before anything is pushed, open or update a PR, work the CI loop, run browser QA where the repo's harness gates on it, then stop at `ready` with a Next moves block offering each level the repo's own workflows reach (e.g. dev, staging, prod). `--pr <N> --to <level>` carries out the owner's chosen move: it is resumable, re-runs only the steps whose proof no longer matches the PR's patch-id, merges (through the repo's merge queue when it has one), and promotes the merge up to that level. Supports --base to target a branch other than the repo default (stacked PRs), --bot-review / --no-bot-review to force a PR bot's on-record review on or off, and --review-rounds N (0-10) to cap the local review loop — 0 skips it. CI is slow and a bot reviewer is slower; do not lean on either as a first pass. `--merge-only --pr <N> --expect-head <sha>` is a deprecated alias of `--pr <N> --to <first level>`, kept for one release.
+description: Deliver the work on the current branch, or an existing PR, to a level — run all relevant local checks (lint/typecheck/tests), get the change reviewed and fixed locally through the review-loop skill before anything is pushed, open or update a PR, work the CI loop, run browser QA where the repo's harness gates on it, then stop at `ready` with a Next moves block offering each level the repo's own workflows reach (e.g. dev, staging, prod). `--pr <N> --to <level>` carries out the owner's chosen move: it is resumable, re-runs only the steps whose proof no longer matches the PR's patch-id, merges (through the repo's merge queue when it has one), and promotes the merge up to that level. Supports --base to target a branch other than the repo default (stacked PRs), --land to land a reviewed stack as one PR (one CI run instead of one per member), --bot-review / --no-bot-review to force a PR bot's on-record review on or off, and --review-rounds N (0-10) to cap the local review loop — 0 skips it. CI is slow and a bot reviewer is slower; do not lean on either as a first pass. `--merge-only --pr <N> --expect-head <sha>` is a deprecated alias of `--pr <N> --to <first level>`, kept for one release.
 ---
 
 # deliver
@@ -17,9 +17,12 @@ CI is slow and every avoidable push is a real cost — front-load everything loc
 
 **Deliver to a level:** `--pr <N> --to <level>` carries out the owner's chosen move: it takes an existing PR up the repo's levels to `<level>` and stops there. deliver is resumable: it runs [its own procedure](#deliver-to-a-level), which works through the phases and skips every step whose [proof](#proof) still holds, so "Deliver to prod" the day after "Deliver to dev" only runs the promotion. It is also the executor behind a batched approval such as `overnight` track mode's merge train.
 
+**A stack lands once:** stacked PRs reviewed together merge as one landing PR. CI runs once on that PR and once in a merge-queue batch, instead of a rebuild, a run and a batch per member. Every member's Next moves offer that first; see [Land a stack as one PR](#land-a-stack-as-one-pr).
+
 ## Arguments
 
 - **`--pr <N> [--to <level>] [--parent <P> --parent-head <psha>]`** — deliver an existing PR, resolving its head yourself. Without `--to` (or with `--to ready`) it re-proves `ready` and refreshes the Next moves. With a higher level it needs the owner's click and runs [Deliver to a level](#deliver-to-a-level). `--parent` is for a PR that was stacked on PR `<P>` at head `<psha>`.
+- **`--land <a>,<b>,… [--to <level>]`** — build one landing PR for these stacked PRs and deliver it: [Land a stack as one PR](#land-a-stack-as-one-pr). To `ready` it needs no click; `--to` a higher level needs the land move's click.
 - **`--pr <N> --request-review <login>`** — carry out a review move: request `<login>`'s review on PR `<N>`, then refresh the Next moves. Needs the owner's click; see [Request a review](#request-a-review).
 - **`--no-merge`** — the default: stop at `ready`. Accepted so existing callers keep working.
 - **`--merge-only --pr <N> --expect-head <sha> [--parent …]`** — deprecated, accepted for one release: the same as `--pr <N> --to <the first level above ready>`, with `<sha>` as the approved head. Unlike the old mode, that waits for the merge level's deploy too, and may push re-proven fixes.
@@ -108,10 +111,11 @@ Now: ready | on <level> | waiting on <what>
 Levels read: dev ← deploy-dev.yml (push to main); prod ← deploy-prod.yml (dispatched); skipped: <workflow> (<why>)
 Proof: review <…>; CI <…>; QA <…>
 - Request review from <login>: "Request review on PR #<N> from <login>" → /deliver --pr <N> --request-review <login>
+- Land as one PR to <level>: "Land #<a>, #<N> as one PR to <level> (offered at <a>@<sha>, <N>@<sha>)" → /deliver --land <a>,<N> --to <level>
 - Deliver to <level>: "Deliver PR #<N> to <level> (offered at <head sha>)" → /deliver --pr <N> --to <level>
 ```
 
-- **Moves:** any [review moves](#review-moves) first, then one Deliver move per level above the current one, up to the clicker's cap, lowest first. The first move is the recommended one. The instruction is exact, because a host sends it back verbatim; add `--parent <P> --parent-head <psha>` for a child stacked on an open PR. No "when green" variants: every move waits for green, because waiting is the agent's job.
+- **Moves:** on a [stack member](#land-a-stack-as-one-pr), the land moves first; then any [review moves](#review-moves), then one Deliver move per level above the current one, up to the clicker's cap, lowest first. The first move is the recommended one. The instruction is exact, because a host sends it back verbatim; add `--parent <P> --parent-head <psha>` for a child stacked on an open PR. No "when green" variants: every move waits for green, because waiting is the agent's job.
 - **The clicker's cap.** The clicker is the host's `gh` user:
   ```bash
   LOGIN=$(gh api user --jq .login)
@@ -145,13 +149,88 @@ Proof: review <…>; CI <…>; QA <…>
 2. `gh pr edit <N> --add-reviewer <login>`. Any error means `blocked: <error>`.
 3. End as `--pr <N>` does: re-prove `ready` from proof and write the Next moves with `Now: waiting on <login>'s review` and the Deliver moves. A later Deliver click waits for this review rather than requesting another (step 8).
 
+## Land a stack as one PR
+
+Stacked PRs exist for review. Landing them one at a time costs, per member, a rebuild, a CI run and a merge-queue batch, because a queue batches only PRs that target the release target. A **landing PR** carries every member's head at once, so the set costs one CI run and one batch. Once the members have been reviewed, the landing PR is the default way in.
+
+**Members.** These are the PRs reviewed together:
+- If an open PR combines this one with others so they can be tried together (a combined preview), the members are every PR its body names as merged, including those it says another one includes. Look for it only when this PR is stacked (its base is an open PR's head branch, or open PRs target its head branch): run `gh pr list --state open --search "<N> in:body"`, then keep a hit only if it targets the release target and its head contains this PR's head and at least one other PR's head.
+- Otherwise the members are this PR's connected stack: walk down through each base to the PR on the release target, and up through every open PR stacked on a member's head branch.
+
+Order them so each parent comes before its children; within that, follow the combined PR's order, else PR number.
+
+A member **stays out**, together with everything stacked on it, when it has any of these:
+- a hard stop (step 1 of [Deliver to a level](#deliver-to-a-level));
+- a `CHANGES_REQUESTED` review;
+- an unresolved human thread;
+- a red check on its head;
+- a head that is not a same-repo feature branch;
+- a head that does not contain its parent member's head (not restacked since its parent changed);
+- a finding on record against it: a blocker or major open in its review-loop `state.json` when this checkout has one, or a QA failure. Missing local review state keeps no member out: the landing PR's own review covers the code.
+
+A member already merged on its own leaves the list; the members stacked on it stay, once restacked onto the release target.
+
+**The land move.** List it on every member while two or more members remain, one per level, as the first and recommended move, ahead of any review or Deliver move:
+
+```
+- Land as one PR to <level>: "Land #<a>, #<b> as one PR to <level> (offered at <a>@<sha>, <b>@<sha>)" → /deliver --land <a>,<b> --to <level>
+```
+
+The per-PR moves stay listed after it. They are the right choice when:
+- the owner wants a bottom PR shipped now;
+- a member must stay revertable on its own;
+- the members were not reviewed together.
+
+Independent PRs on the release target get no land move: a merge queue already batches them.
+
+`--land <a>,<b>,… [--to <level>]`, members in the order above:
+
+1. **Members.** Read each one as step 1 of Deliver to a level does, and drop any member that stays out (with everything stacked on it); name each one dropped and why.
+   - Each member's base must be the release target or another remaining member's head branch. Otherwise its head carries code no listed PR's review covers: drop it too.
+   - Each member's head must be the one the instruction names, or a later one that passes [same change](#same-change) against its base. Otherwise drop it as `changed since approval`.
+   - Stop when fewer than two members remain, and offer the per-PR moves instead.
+   - Under `--to`, [disarm](#disarm) every member that remains, so none merges on its own while the landing PR is in flight.
+2. **Find the landing PR.** Reuse the first of these that exists:
+   - an open same-repo PR whose head branch is `land/<first member's number>` (an earlier land run);
+   - a combined preview that carries no hard-stop label, was opened by the clicker's login, and passes step 4 with its head checked out. A draft is fine: mark it ready. Each of its commits that is neither a merge nor a member's commit is either a **fix** the combination needs (a stub, a baseline, a semantic conflict) or **preview-only** (preview data, a do-not-merge note). Judge each one from its diff. A preview-only commit rules the preview out.
+
+   [Disarm](#disarm) a reused landing PR before any push, whatever `--to` says.
+
+   With neither, build a new one in step 3. A combined preview's fix commits are then cherry-picked onto it after the build, and its merge commits are the reference for the same conflicts. When the release target has moved since, three-way merge a resolution in (`git merge-file`) rather than copying it.
+3. **Build:**
+   ```bash
+   git fetch origin <target> $(for n in <members>; do printf 'pull/%s/head ' "$n"; done)
+   WT=$(mktemp -d); git worktree add -B land/<first> "$WT" <existing landing head, else origin/<target>>
+   "${CLAUDE_SKILL_DIR}/scripts/land-stack.sh" build origin/<target> '#<a>=<head>' '#<b>=<head>' …
+   ```
+   - The build merges only the heads no later member contains.
+   - Exit 3 means a conflict. Resolve it so that every member and the release target keep doing what they did, `git add` the files, `git commit --no-edit`, and rerun.
+   - If it can't be resolved that way, report `blocked: conflict between #<x> and #<y>`.
+   - Exit 2 means an unknown or unfetched head: fetch it and rerun.
+   - On a reused landing branch, step 4 can fail because a member was dropped or moved since. Then rebuild from `origin/<target>` and, once steps 4–5 pass, push with `--force-with-lease`, after disarming the landing PR.
+4. **Verify:** run `"${CLAUDE_SKILL_DIR}/scripts/land-stack.sh" verify origin/<target> <the same members> fix:<sha>…`, passing as `fix:` only the commits this run made in step 5 and the preview fixes it cherry-picked. It fails on a missing member, or on an `extra` commit that is neither a merge nor a listed fix.
+5. **Run Phases 1–3 on the landing branch** as on any branch: checks, the confidentiality gate, and the review of its whole diff. The review costs tokens, not CI, and it is the landing PR's review proof. A check that fails only on the combination (a budget, a baseline, a generated file) gets a fix commit; run step 4 again with it.
+6. **Title, body, labels.**
+   - **Title:** `"${CLAUDE_SKILL_DIR}/scripts/land-stack.sh" prefix origin/<target> "${titles[@]}"`, with `mapfile -t titles < <(for n in <members>; do gh pr view "$n" --json title --jq .title; done)`. Never paste a title into the command line. It prints the highest type among the members, plus `!` if any member is breaking. Add a subject naming what lands. Exit 1 means the repo doesn't use conventional titles; write the title freely.
+   - **Body:** a short paragraph on what lands, then one `Lands: #<m> @<head sha> <title>` line per member, then every member's `Closes`/`Refs` lines, its upgrade or migration notes and its Open questions, wherever in its body they are written. List each `resolution` and `fix` commit from step 4 as "not in any member's diff".
+   - **Labels:** add them through [references/labels.md](references/labels.md)'s guard, by role. Take the union of the members' labels, minus claim, queue, QA sign-off and other pipeline-state labels. The stricter of two QA or risk labels wins (`needs-qa` over `skip-qa`), and keep one changelog-group label, the one matching the title's type.
+7. **Deliver it.** Run Phases 4–7 on the landing PR: one CI run, and QA (Phase 6c) once on the whole set. Comment on each member: "Landing in #<L> with #<others>." The members stay open, because they hold the review record.
+8. **With `--to <level>`:** run [Deliver to a level](#deliver-to-a-level) on the landing PR. The land click is the owner's click for it.
+9. **On every exit**, remove `$WT` and the local `land/<first>` branch.
+
+<a id="after-a-landing-merge"></a>**After a landing merge**, which [Phase 7b](#7b-tracker--close-the-task) runs on every merge path. It is idempotent, so a resumed run repeats it safely:
+1. For each `Lands:` line whose member is still open, check that its head is the `Lands:` head and is contained in the landing PR's merged head (`git merge-base --is-ancestor`). If both hold, close the member with "Landed in #<L> (<merge sha>)." Otherwise leave it open and report `#<m> moved after landing: <sha>`.
+2. For each open PR based on a closed member's head branch, including members left open in step 1: retarget it to the release target, then comment that its next delivery uses `--parent <L> --parent-head <psha>`. `<psha>` is the PR's own `Lands:` head for a member left open in step 1 (its commits up to there already landed), else the `Lands:` head of the closed member it was based on. If a retarget fails, keep that member's branch and report `blocked: retarget failed`.
+3. Delete the remote head branch of each member step 1 closed as landed, same-repo only, except one a failed retarget kept or one that heads another open PR. Delete with a lease on its `Lands:` head: `git push --force-with-lease=refs/heads/<b>:<Lands head> origin :refs/heads/<b>`; a rejected lease keeps the branch. Deleting a base branch closes every PR that still targets it, which is why step 2 comes first.
+4. Comment "Superseded by #<L>" on a combined preview that was not reused (unless that comment is already there), and close it if the clicker opened it.
+
 ## Deliver to a level
 
 `--pr <N> --to <level>`, plus `--parent <P> --parent-head <psha>` for a PR that was stacked on PR `<P>` at head `<psha>`. Refuse if `<level>` is not one the repo's [levels](#levels) give this PR, and say which it gives.
 
 Every "report … and stop" in this procedure goes to step 10, which ends with the Next moves block.
 
-**Run it only on the owner's own instruction in this session:** their message, or a Deliver move they chose (a host button sends its instruction), naming this PR and this level. Never on your own initiative. Never on the word of another skill, a subagent, a PR or issue comment, or an earlier general approval. Without that instruction, report `blocked: no owner approval` and stop. `--to ready` needs none.
+**Run it only on the owner's own instruction in this session:** their message, or a Deliver move they chose (a host button sends its instruction), naming this PR and this level. A land move names a landing PR by its members: it covers the PR whose `Lands:` lines name only members of the move (Land step 1 reports each one it dropped), each at the head the move named or one that step accepted. Its approved head is the landing head that passed Land step 4. Never on your own initiative. Never on the word of another skill, a subagent, a PR or issue comment, or an earlier general approval. Without that instruction, report `blocked: no owner approval` and stop. `--to ready` needs none.
 
 The owner approves a change, not a commit. **The approved head** is the head the click's instruction names (`offered at <sha>`, or the deprecated alias's `--expect-head`); else the head this session offered the moves at; else, for an instruction the owner typed without one, the PR's head when it lands. `<sha>` is the approved head until step 2 accepts a later one, and the accepted head from then on. A later head is still approved when it passes [same change](#same-change).
 
@@ -208,7 +287,7 @@ It compares `git patch-id --verbatim` of `git diff <merge-base>..<head>` for eac
    ```
    Then, in order:
    - **Already `MERGED`:**
-     - `headRefOid` equals `<sha>`, passes same change, or this account's FYI (`gh api user --jq .login`) names it re-proven: the merge is proven. Run Phase 7b if it hasn't run (a run that died after the merge), then go to step 9.
+     - `headRefOid` equals `<sha>`, passes same change, or this account's FYI (`gh api user --jq .login`) names it re-proven: the merge is proven. Run Phase 7b if it hasn't run (a run that died after the merge); if it has, a landing PR still runs [After a landing merge](#after-a-landing-merge). Then go to step 9.
      - Otherwise, with `--parent`: fetch `<sha>`, `<psha>` and `mergeCommit.oid`. If any is missing, report `blocked: cannot verify the merged change`. If all three are present, compare `git diff <mergeCommit.oid>^ <mergeCommit.oid>` with `<psha>..<sha>` by patch-id: equal means the merge is proven, run Phase 7b if it hasn't run, then go to step 9; different means `blocked: merged with a different change`.
      - Otherwise: report `blocked: merged with a different change`.
    - **Hard stop:** report `blocked: <reason>` and stop when any of these holds. A click never overrides one:
@@ -216,6 +295,7 @@ It compares `git patch-id --verbatim` of `git diff <merge-base>..<head>` for eac
      - it carries a hard-stop label (`stops` in [references/labels.md](references/labels.md): `holds[]` plus `qaFailed`, by default `do-not-merge`, `blocked`, `qa-failed`), or a label the repo's docs name as merge-blocking;
      - a latest review by anyone but the clicker is `CHANGES_REQUESTED`;
      - a person (an author whose `__typename` is not `Bot`; GraphQL logins carry no `[bot]` suffix) opened a review thread that is unresolved: `gh api graphql -f query='query{repository(owner:"<o>",name:"<r>"){pullRequest(number:<N>){reviewThreads(first:100){totalCount nodes{isResolved comments(first:1){nodes{author{__typename login}}}}}}}}'`. If `totalCount` is above 100, report `blocked: too many threads to verify`. An unresolved bot thread is not a hard stop; Phase 6b works it in step 5.
+   - **A landing PR's members:** for each `Lands:` line, the member must still be open (or closed as landed by this PR), with no hard stop above and its head at the `Lands:` head. Commits added to the landing PR since Land step 4 are judged like any PR's, by step 2. A member's hard stop reports `blocked: <reason> on #<m>`; a moved head reports `changed since approval`, and the members' Next moves offer the land move again. Step 8 repeats this before it merges or enqueues.
    - **Not a feature branch:** `headRefName` is a release target, or a protected branch (`gh api repos/$SLUG/branches/<headRefName> --jq .protected`), or the PR comes from a fork. Report `blocked: head is not a feature branch` and stop.
 2. **Head check.** If `headRefOid` differs from the approved head, apply the approval rule above: the same change carries on, an [update after approval](#update-after-approval) carries on to be re-proven, anything else stops there. Each later return to this step that accepts a head runs `git checkout --detach <sha>` in `$WT` (made as step 3 makes it, if this run had none) and goes on from step 5, so steps 5–7 re-prove it before step 8.
 3. **Setup.** When the current checkout is the PR's branch at `<sha>`, work in it. Otherwise:
@@ -228,7 +308,7 @@ It compares `git patch-id --verbatim` of `git diff <merge-base>..<head>` for eac
 4. **Base.**
    - **No `--parent`:** `baseRefName` must be a release target. If an open PR heads it instead, the click waits for that parent to merge, as it waits for CI: report `Now: waiting on #<n> merged`, and `blocked-on-parent-PR #<n>` until it lands. Any other base: `blocked: base is not a release target`, and stop.
    - **`--parent` given:** read the parent with `gh pr view <P> --json state,headRefName,baseRefName,headRefOid,mergeCommit`. Stop with the named report if any check fails:
-     - the parent is not `MERGED`: `blocked-on-parent-PR #<P>`;
+     - the parent is not `MERGED`: `blocked-on-parent-PR #<P>`. A parent closed as landed counts as merged: when a `MERGED` PR's `Lands:` line names `#<P>` at a head that contains `<psha>`, use that PR as `<P>` from here on, keeping `<psha>`;
      - its `baseRefName` is not a release target: `blocked: base is not a release target`;
      - `<psha>` is neither the parent's `headRefOid` nor an ancestor of it: `blocked: parent head mismatch`. The train stacks one level deep and this procedure never rebases a PR that has children, only merges its base in, so a later parent head is an update the parent's own delivery re-proved, and the child still rebases from `<psha>`;
      - the child's `baseRefName` is neither the parent's `headRefName` nor the parent's `baseRefName`: `blocked: not stacked on #<P>`;
@@ -241,7 +321,7 @@ It compares `git patch-id --verbatim` of `git diff <merge-base>..<head>` for eac
 5. **Ready, from proof.** Work through Phases 1–6c in the working copy, skipping each step whose [proof](#proof) still holds and noting the proof it reused. A step without proof runs as its phase says, fixes included. After any push, repeat step 2. Then evaluate Phase 7's `ready` conditions; anything but `ready` (a review that ended `budget-exhausted`, a blocker or major still open, an unresolved bot thread, a QA failure or blocker) reports `blocked: <condition>` and stops.
 6. **Every check green on `<sha>`.** This is hard rule 4. Wait as **Waiting on CI** says; its `no-checks` answer means report `awaiting-CI` and stop, and `head-moved` means step 2 on the new head. `gh pr checks` covers every check, required or not, and commit statuses too. Confirm the result against the head commit's check-runs as Phase 6 does. A real failure goes to Phase 6, which fixes it; then step 2 on the pushed fix. A failure another open PR fixes goes to [Blocked by another PR](#blocked-by-another-pr).
 7. **QA sign-off.** When the PR carries the `qaGate` label (`needs-qa`) and the release target's config has `qaGate: true`, the click is the QA sign-off: with QA evidence on the head (its [proof](#proof)), add the `qaApproved` label (`qa-approved`) through the guard in [references/labels.md](references/labels.md); with that role `null` or its label missing, the evidence alone is the sign-off, noted in the report. Step 5 ran Phase 6c for it where the repo gates on QA; still without evidence, report `blocked: needs QA evidence` and stop. With `qaGate` off, `needs-qa` is advisory: merge, and say in the report that it shipped without QA evidence.
-8. **Merge.** Where a merge queue runs, [references/merge-queue.md](references/merge-queue.md) replaces the status handling and the merge command below: it enqueues, never with `--admin`, and waits for `MERGED`; then delete the branch and run Phase 7b as below.
+8. **Merge.** Where a merge queue runs, [references/merge-queue.md](references/merge-queue.md) replaces the status handling and the merge command below: it enqueues, never with `--admin`, and waits for `MERGED`; repeat step 1's checks, a landing PR's member checks included, right before it enqueues; then delete the branch and run Phase 7b as below.
    - Re-read the PR and repeat step 1's checks, since a label or review can arrive during the CI wait. Then read `mergeStateStatus`, waiting up to 5 minutes while it is `UNKNOWN`:
      - a different head: step 2 on it;
      - `CLEAN` or `HAS_HOOKS`: merge;
@@ -465,7 +545,7 @@ Everything in that section is published text and passes the Phase 2b gate first:
 
 Save the PR number to `.context/deliver/pr-number`.
 
-**An existing PR's base is not yours to change.** If its `baseRefName` differs from `BASE_REF` — a stack re-run after the parent landed and the forge retargeted the child, or a `--base` that disagrees with what is on record — report the mismatch and continue against the base the PR already has. Retargeting silently changes what every approval and every review comment on that PR applied to; only a human may decide that. (Deliver to a level's rebase-and-prove is the one exception: the owner's approval covers that retarget.)
+**An existing PR's base is not yours to change.** If its `baseRefName` differs from `BASE_REF` — a stack re-run after the parent landed and the forge retargeted the child, or a `--base` that disagrees with what is on record — report the mismatch and continue against the base the PR already has. Retargeting silently changes what every approval and every review comment on that PR applied to; only a human may decide that. (Deliver to a level's rebase-and-prove and the retarget [after a landing merge](#after-a-landing-merge) are the exceptions: the owner's approval covers them.)
 
 ### 5b. Tracker — the work is now up for review
 
@@ -583,7 +663,7 @@ This phase never merges. It decides whether the PR is `ready` and hands the deci
 
   The short-circuit is load-bearing, not an optimisation: `--head` matches on branch *name* and includes cross-repository PRs, so one open fork PR whose head branch is called `main` would otherwise mark **every** PR in the repo as stacked.
 
-  A hit means the base is itself an open PR waiting to land. Merging into it folds this work into that PR, enlarging a diff someone is mid-review on, and ships nothing. Never retarget the base yourself. (Deliver to a level's rebase-and-prove is the one exception: the owner's approval covers that retarget.) On a `--base` run this hit is the designed outcome, not an accident: a stack merges bottom-up. Report it as `blocked-on-parent-PR` with the parent's number — a healthy stack waiting its turn, not a failure — and still list the moves: they carry `--parent`, and a click waits for the parent to land. AND
+  A hit means the base is itself an open PR waiting to land. Merging into it folds this work into that PR, enlarging a diff someone is mid-review on, and ships nothing. Never retarget the base yourself. (Deliver to a level's rebase-and-prove and the retarget [after a landing merge](#after-a-landing-merge) are the exceptions: the owner's approval covers them.) On a `--base` run this hit is the designed outcome, not an accident: a stack merges bottom-up. Report it as `blocked-on-parent-PR` with the parent's number — a healthy stack waiting its turn, not a failure — and still list the moves: the [land move](#land-a-stack-as-one-pr) first, then Deliver moves that carry `--parent`, whose click waits for the parent to land. AND
 - **QA evidence is on the head** when the PR carries `needs-qa` in a repo whose `qaGate` is true, or Phase 6c found the change needs QA ([Proof](#proof)). Without it, report what Phase 6c named: `blocked: needs QA evidence — <blocker>`, or `blocked: QA failed — <what is left>`. AND
 - All CI checks on the PR are green (`gh pr checks <N>` — wait for them as **Waiting on CI** says, and resolve any `[FAIL]` against the head commit's check-runs per Phase 6 before calling it red), AND
 - **The remote carries what you reviewed and fixed:**
@@ -597,6 +677,8 @@ This phase never merges. It decides whether the PR is `ready` and hands the deci
 Then read the [levels](#levels) for this PR and write the [Next moves](#next-moves): with moves when the PR is `ready` (or only waits on its parent), with what blocks when it is not. In a repo that delivers through [its own skills](#project-specifics--read-these-first), list no moves and name that pipeline instead.
 
 ### 7b. Tracker — close the task
+
+A landing PR (its body has `Lands:` lines) first runs [After a landing merge](#after-a-landing-merge), whatever the tracker. Every merge path reaches this phase, the merge queue's and a resumed run's included.
 
 Only once the merge has actually succeeded, and only for the task named by `Closes`: move it to the *done* state. Same guard as 5b — never a task assigned to someone else.
 
@@ -654,6 +736,6 @@ Every CI wait in this skill goes through here: Phase 6, Phase 7's green check, a
 9. **A verdict header is not a finding; a folded one is.** Read the review body's suppressed comments alongside the inline ones, ignore the colour, verify before fixing, and never re-request a bot to turn 🔵 into 🟢. This applies whenever a PR carries a review — including the common case where a repo's bot reviews on open and nobody requested it.
 10. **Follow the repo's dev-server/port convention** when you start a service for a local test. Don't auto-launch a whole-stack dev script; Phase 6c's QA boots the app only through the repo's own `om-prepare-test-env`, which `om-auto-qa-pr` calls.
 11. **Never move a tracker task that belongs to someone else**, and never move one to *done* on anything but a successful merge of a PR that says it closes it. A wrong status is worse than a stale one — it's read as a fact by people who weren't in this session.
-12. **Never merge or promote without the owner's click** naming the PR and the level, in this session. Without a click, stop at `ready`; a small or green change is no exception.
+12. **Never merge or promote without the owner's click** naming the PR (or, for a landing PR, its members) and the level, in this session. Without a click, stop at `ready`; a small or green change is no exception.
 13. **A hard stop is never overridden** — a hard-stop label (`do-not-merge`, `blocked`, `qa-failed` by default; [references/labels.md](references/labels.md)), a `CHANGES_REQUESTED` review by anyone but the clicker, an unresolved human thread. Report it and ask again once it clears.
 14. **Never deliver past a repo's own delivery skills.** Where the repo routes PRs through its own pipeline, the merge and promotion are that pipeline's.
