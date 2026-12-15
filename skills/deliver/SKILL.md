@@ -189,7 +189,7 @@ Independent PRs on the release target get no land move: a merge queue already ba
    - Each member's base must be the release target or another remaining member's head branch. Otherwise its head carries code no listed PR's review covers: drop it too.
    - Each member's head must be the one the instruction names, or a later one that passes [same change](#same-change) against its base. Otherwise drop it as `changed since approval`.
    - Stop when fewer than two members remain, and offer the per-PR moves instead.
-   - Under `--to`, [disarm](#disarm) every member that remains, so none merges on its own while the landing PR is in flight. A member is never pushed, so the label-free auto-queue case only dequeues it and carries on.
+   - Under `--to`, [disarm](#disarm) every member that remains, so none merges on its own while the landing PR is in flight.
 2. **Find the landing PR.** Reuse the first of these that exists:
    - an open same-repo PR whose head branch is `land/<first member's number>` (an earlier land run);
    - a combined preview that carries no hard-stop label, was opened by the clicker's login, and passes step 4 with its head checked out. A draft is fine: mark it ready. Each of its commits that is neither a merge nor a member's commit is either a **fix** the combination needs (a stub, a baseline, a semantic conflict) or **preview-only** (preview data, a do-not-merge note). Judge each one from its diff. A preview-only commit rules the preview out.
