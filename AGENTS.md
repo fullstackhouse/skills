@@ -78,6 +78,7 @@ enforces it: **when you edit one copy, sync the others.**
   Claude Code: `model: "opus"`)"): reviewers strongest, lookups and research mid-tier
   (`sonnet`), polling cheapest (`haiku`). Fresh-eyes second opinions (challenger, zoom-out)
   may inherit. A spawn that inherits runs at the caller's price, whatever it does.
+- Before changing CI (workflows, runners, shards, triggers), read [dev-costs](dev-costs.md); a change adding recurring CI cost states its weekly cost and basis in the PR body.
 - A skill's `description:` frontmatter is its only trigger — it must say *when* to use
   the skill, not just what it does.
 
