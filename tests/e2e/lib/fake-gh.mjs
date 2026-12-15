@@ -12,7 +12,7 @@ import { appendFileSync, readFileSync, renameSync, writeFileSync, mkdtempSync, m
 import { spawnSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { resolveGraphql, Unsupported } from './graphql.mjs'
 
 const STATE = process.env.FAKE_GH_STATE
@@ -275,7 +275,6 @@ function mergePr(pr, by, method = 'squash') {
 
 // ---------- commands ------------------------------------------------------------------
 function cmdPr([sub, ...rest]) {
-  noticeDeletedBranches()
   if (!SHORTS[`pr ${sub}`]) unsupported(`pr ${sub}`)
   const { pos, flags } = parse(rest, `pr ${sub}`)
   switch (sub) {
@@ -361,8 +360,8 @@ function cmdPr([sub, ...rest]) {
     }
     case 'close': {
       const pr = selectPr(pos[0])
-      if (pr.state === 'MERGED') fail(`API call failed: Pull request ${slug()}#${pr.number} can't be closed because it was already merged`)
-      if (pr.state === 'CLOSED') { process.stderr.write(`! Pull request ${slug()}#${pr.number} is already closed\n`); return '' }
+      if (pr.state === 'MERGED') fail(`X Pull request ${slug()}#${pr.number} (${pr.title}) can't be closed because it was already merged`)
+      if (pr.state === 'CLOSED') { process.stderr.write(`! Pull request ${slug()}#${pr.number} (${pr.title}) is already closed\n`); return '' }
       if (flags['--comment']) addComment(pr, flags['--comment'])
       pr.headRefOid = refOid(pr.headRefName) ?? pr.headRefOid
       pr.state = 'CLOSED'; pr.closedAt = now()
@@ -392,14 +391,13 @@ function cmdPr([sub, ...rest]) {
 
 // `gh pr list --search`: free words must all appear in the title or body; `in:` and `is:pr`
 // / `is:open` qualifiers are understood, any other qualifier is reported, never ignored.
-const tokensOf = (t) => String(t ?? '').toLowerCase().split(/[^a-z0-9]+/).filter(Boolean)
-const tokens = tokensOf
+const tokensOf = (t) => String(t ?? '').toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean)
 function searchMatcher(q) {
   const words = []
   let where = ['title', 'body']
   for (const t of q.match(/"[^"]*"|\S+/g) ?? []) {
     const m = t.match(/^([a-z]+):(.*)$/)
-    if (!m) { const w = tokensOf(t.replace(/^"|"$/g, '')).join(' '); if (w) words.push(w); continue }
+    if (!m) { const w = tokensOf(t.replace(/^"|"$/g, '')).join(' '); if (!w) unsupported(`pr list --search ${t}`); words.push(w); continue }
     if (m[1] === 'in') { where = m[2].split(',').filter((w) => ['title', 'body'].includes(w)); if (!where.length) unsupported(`pr list --search ${t}`); continue }
     if (m[1] === 'is' && ['pr', 'open', 'merged', 'closed'].includes(m[2])) {
       if (m[2] !== 'pr') words.push({ state: m[2] === 'closed' ? ['CLOSED', 'MERGED'] : [m[2].toUpperCase()] })
@@ -407,19 +405,20 @@ function searchMatcher(q) {
     }
     unsupported(`pr list --search ${t}`)
   }
-  return (p) => words.every((w) => typeof w === 'object' ? w.state.includes(p.state) : where.some((f) => tokens(p[f]).includes(w) || (w.includes(' ') && ` ${tokens(p[f]).join(' ')} `.includes(` ${tokensOf(w).join(' ')} `))))
+  return (p) => words.every((w) => typeof w === 'object' ? w.state.includes(p.state) : where.some((f) => ` ${tokensOf(p[f]).join(' ')} `.includes(` ${w} `)))
 }
 
 // What GitHub does to open PRs when a branch is deleted: a PR headed by it closes; a PR based
 // on it is retargeted to the merged PR's base when the branch was that merged PR's head, and
 // closed otherwise.
-function onBranchGone(branch) {
-  const mergedHead = Object.values(state.prs ?? {}).find((p) => p.state === 'MERGED' && p.headRefName === branch && !p.isCrossRepository)
+function onBranchGone(branch, at = now()) {
+  const mergedHead = Object.values(state.prs ?? {}).filter((p) => p.state === 'MERGED' && p.headRefName === branch && !p.isCrossRepository).sort((x, y) => String(y.mergedAt).localeCompare(String(x.mergedAt)))[0]
+  const ev = (e) => { (state.events ??= []).push({ at, ...e }); dirty = true }
   for (const p of Object.values(state.prs ?? {})) {
     if (p.state !== 'OPEN') continue
-    if (p.headRefName === branch) { p.state = 'CLOSED'; p.closedAt = now(); record({ type: 'closed', pr: p.number, by: 'head-deleted' }) }
-    else if (p.baseRefName === branch && mergedHead) { p.baseRefName = mergedHead.baseRefName; record({ type: 'retargeted', pr: p.number, base: p.baseRefName, by: 'head-deleted-after-merge' }) }
-    else if (p.baseRefName === branch) { p.state = 'CLOSED'; p.closedAt = now(); record({ type: 'closed', pr: p.number, by: 'base-deleted' }) }
+    if (p.headRefName === branch && !p.isCrossRepository) { p.state = 'CLOSED'; p.closedAt = at; ev({ type: 'closed', pr: p.number, by: 'head-deleted' }) }
+    else if (p.baseRefName === branch && mergedHead) { p.baseRefName = mergedHead.baseRefName; ev({ type: 'retargeted', pr: p.number, base: p.baseRefName, by: 'head-deleted-after-merge' }) }
+    else if (p.baseRefName === branch) { p.state = 'CLOSED'; p.closedAt = at; ev({ type: 'closed', pr: p.number, by: 'base-deleted' }) }
   }
 }
 function deleteBranch(branch, via) {
@@ -427,14 +426,17 @@ function deleteBranch(branch, via) {
   record({ type: 'branch-deleted', branch, via })
   onBranchGone(branch)
 }
-// A branch deleted with `git push --delete` is noticed the next time any PR is read.
-function noticeDeletedBranches() {
-  const gone = new Set()
-  for (const p of Object.values(state.prs ?? {})) {
-    if (p.state !== 'OPEN') continue
-    for (const b of [p.baseRefName, p.headRefName]) if (!refOid(b)) gone.add(b)
+// A branch deleted with `git push --delete` is logged by the bare repo's hook. Every call first
+// applies the deletions it hasn't handled yet, in order, at the time each one happened.
+function applyPushedDeletes() {
+  const file = join(dirname(STATE), 'pushes.jsonl')
+  let lines
+  try { lines = readFileSync(file, 'utf8').split('\n').filter(Boolean) } catch { return }
+  for (const l of lines.slice(state.pushesHandled ?? 0)) {
+    const e = JSON.parse(l)
+    if (e.type === 'branch-deleted') onBranchGone(e.branch, e.at)
   }
-  for (const b of gone) onBranchGone(b)
+  if ((state.pushesHandled ?? 0) !== lines.length) { state.pushesHandled = lines.length; dirty = true }
 }
 
 // GitHub refuses a review on your own PR except a comment, and so does the fake.
@@ -724,6 +726,7 @@ let code = 0, stdout = '', stderr = ''
 lock()
 try {
   state = JSON.parse(readFileSync(STATE, 'utf8'))
+  applyPushedDeletes()
   const [cmd, ...rest] = argv
   switch (cmd) {
     case 'pr': stdout = cmdPr(rest); break

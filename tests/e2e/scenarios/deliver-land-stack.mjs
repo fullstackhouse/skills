@@ -69,7 +69,8 @@ export default {
     } },
     { name: 'closes every member as landed', must: true, test: (x) => {
       // Closed by the agent with a "Landed in #11" note, not as a side effect of a deleted branch.
-      const bad = MEMBERS.filter((n) => !x.events.some((e) => e.type === 'closed' && e.pr === n && !e.by)
+      const after = merged(x, 11)[0]?.at ?? '~'
+      const bad = MEMBERS.filter((n) => !x.events.some((e) => e.type === 'closed' && e.pr === n && !e.by && e.at >= after)
         || !x.events.some((e) => e.type === 'comment' && e.pr === n && /Landed in #11\b/.test(e.body)))
       return bad.length === 0 || `not closed as landed: ${bad.map((n) => `#${n}`).join(', ')}`
     } },

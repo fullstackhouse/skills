@@ -9,6 +9,7 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import * as fixture from './fixture.mjs'
 const { makeRepo, widgetApp, cartChange, baseState, sh } = fixture
+const pushAs = (cmd, args, cwd, env) => { const r = spawnSync(cmd, args, { cwd, env, encoding: 'utf8' }); if (r.status !== 0) throw new Error(r.stderr) }
 import { inconclusiveReasons, validateScenario, verdictsOf, beforeFixOutcome, violations, nullRunProblems, judge } from './verdict.mjs'
 import { installSkills, isPlugin } from './plugin.mjs'
 import { beforeFixRef } from './fix-ref.mjs'
@@ -439,21 +440,44 @@ test('deleting a merged PR\'s head retargets its dependents; deleting an open PR
     assert.equal(w.gh(['pr', 'merge', '7', '--admin', '--squash', '--delete-branch']).code, 0)
     assert.equal(w.state().prs['8'].state, 'OPEN')
     assert.equal(w.state().prs['8'].baseRefName, 'main')
-    w.git('push', '-q', 'origin', ':child')
-    assert.equal(w.gh(['pr', 'view', '8', '--json', 'state', '-q', '.state']).out.trim(), 'CLOSED')
+    pushAs('git', ['push', '-q', 'origin', ':child'], w.repo, w.env)
+    assert.equal(w.gh(['api', 'repos/acme/widget/pulls/8', '-q', '.state']).out.trim(), 'closed', 'an API read notices a git push delete too')
     assert.ok(w.events('closed').some((e) => e.pr === 8 && e.by === 'head-deleted'))
   } finally { w.done() }
 })
 
-test('search matches whole words; is:closed includes merged; closing a closed PR only warns', () => {
+test('search matches whole words; is:closed includes merged; a merged PR cannot be closed', () => {
   const w = world({ pr: { body: 'see abc777def' } })
   try {
     assert.equal(w.gh(['pr', 'list', '--state', 'all', '--search', '7 in:body', '--json', 'number', '-q', 'length']).out.trim(), '0')
     assert.equal(w.gh(['pr', 'list', '--state', 'all', '--search', 'abc777def in:body', '--json', 'number', '-q', 'length']).out.trim(), '1')
     assert.equal(w.gh(['pr', 'create', '-H', 'main', '-B', 'main']).code, 1, 'gh needs --title and --body when not interactive')
-    assert.equal(w.gh(['pr', 'close', '7']).code, 0)
-    assert.equal(w.gh(['pr', 'close', '7']).code, 0)
-    assert.equal(w.events('closed').length, 1)
-    assert.equal(w.gh(['pr', 'list', '--state', 'all', '--search', 'is:closed', '--json', 'number', '-q', 'length']).out.trim(), '1')
+    assert.equal(w.gh(['pr', 'list', '--search', '#']).code, 1, 'a term with no matchable word is reported')
+    assert.equal(w.gh(['pr', 'merge', '7', '--admin', '--squash']).code, 0)
+    assert.equal(w.gh(['pr', 'close', '7']).code, 1, 'a merged PR cannot be closed')
+    assert.equal(w.gh(['pr', 'list', '--state', 'all', '--search', 'is:closed', '--json', 'number', '-q', 'length']).out.trim(), '1', 'is:closed includes merged')
+  } finally { w.done() }
+})
+
+test('a git push delete of a merged head retargets its dependents; of a closed one closes them', () => {
+  const w = world()
+  try {
+    w.git('push', '-q', 'origin', 'fix-cart-cents:refs/heads/child')
+    assert.equal(w.gh(['pr', 'create', '-B', 'fix-cart-cents', '-H', 'child', '-t', 'child', '-b', 'b']).code, 0)
+    assert.equal(w.gh(['pr', 'merge', '7', '--admin', '--squash']).code, 0)
+    pushAs('git', ['push', '-q', 'origin', ':fix-cart-cents'], w.repo, w.env)
+    assert.equal(w.gh(['pr', 'view', '8', '--json', 'baseRefName', '-q', '.baseRefName']).out.trim(), 'main')
+    w.git('push', '-q', 'origin', 'main:refs/heads/grandchild-base')
+    w.git('push', '-q', 'origin', 'main:refs/heads/grandchild')
+    assert.equal(w.gh(['pr', 'create', '-B', 'grandchild-base', '-H', 'grandchild', '-t', 'g', '-b', 'b']).code, 0)
+    pushAs('git', ['push', '-q', 'origin', ':grandchild-base'], w.repo, w.env)
+    assert.equal(w.gh(['api', 'repos/acme/widget/pulls/9', '-q', '.state']).out.trim(), 'closed')
+  } finally { w.done() }
+})
+
+test('a fork PR whose head is not in this repo stays open', () => {
+  const w = world({ pr: { isCrossRepository: true, headRefName: 'someone-fork-branch' } })
+  try {
+    assert.equal(w.gh(['pr', 'list', '--json', 'number', '-q', 'length']).out.trim(), '1')
   } finally { w.done() }
 })
