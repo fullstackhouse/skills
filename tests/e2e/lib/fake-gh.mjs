@@ -412,7 +412,7 @@ function searchMatcher(q) {
 // on it is retargeted to the merged PR's base when the branch was that merged PR's head, and
 // closed otherwise.
 function onBranchGone(branch, at = now()) {
-  const mergedHead = Object.values(state.prs ?? {}).filter((p) => p.state === 'MERGED' && p.headRefName === branch && !p.isCrossRepository).sort((x, y) => String(y.mergedAt).localeCompare(String(x.mergedAt)))[0]
+  const mergedHead = Object.values(state.prs ?? {}).filter((p) => p.state === 'MERGED' && p.headRefName === branch && !p.isCrossRepository && String(p.mergedAt) <= at).sort((x, y) => String(y.mergedAt).localeCompare(String(x.mergedAt)))[0]
   const ev = (e) => { (state.events ??= []).push({ at, ...e }); dirty = true }
   for (const p of Object.values(state.prs ?? {})) {
     if (p.state !== 'OPEN') continue

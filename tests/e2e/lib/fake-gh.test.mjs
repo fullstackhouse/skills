@@ -459,7 +459,7 @@ test('search matches whole words; is:closed includes merged; a merged PR cannot 
   } finally { w.done() }
 })
 
-test('a git push delete of a merged head retargets its dependents; of a closed one closes them', () => {
+test('a git push delete of a merged head retargets its dependents; of a branch no merged PR headed closes them', () => {
   const w = world()
   try {
     w.git('push', '-q', 'origin', 'fix-cart-cents:refs/heads/child')
@@ -479,5 +479,30 @@ test('a fork PR whose head is not in this repo stays open', () => {
   const w = world({ pr: { isCrossRepository: true, headRefName: 'someone-fork-branch' } })
   try {
     assert.equal(w.gh(['pr', 'list', '--json', 'number', '-q', 'length']).out.trim(), '1')
+  } finally { w.done() }
+})
+
+test('a git push delete is applied once, at its own time, and spares fork PRs', () => {
+  const w = world({ pr: { isCrossRepository: true, headRefName: 'shared-name' } })
+  try {
+    w.git('push', '-q', 'origin', 'fix-cart-cents:refs/heads/shared-name')
+    pushAs('git', ['push', '-q', 'origin', ':shared-name'], w.repo, w.env)
+    const deletedAt = readFileSync(join(w.work, 'github', 'pushes.jsonl'), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)).find((e) => e.type === 'branch-deleted').at
+    assert.equal(w.gh(['pr', 'view', '7', '--json', 'state', '-q', '.state']).out.trim(), 'OPEN', 'a fork PR is not closed by a same-named branch here')
+    w.git('push', '-q', 'origin', 'fix-cart-cents:refs/heads/again')
+    pushAs('git', ['push', '-q', 'origin', ':again'], w.repo, w.env)
+    w.git('push', '-q', 'origin', 'fix-cart-cents:refs/heads/again')
+    assert.equal(w.gh(['pr', 'create', '-H', 'again', '-B', 'main', '-t', 'again', '-b', 'b']).code, 0)
+    assert.equal(w.gh(['pr', 'view', '8', '--json', 'state', '-q', '.state']).out.trim(), 'OPEN', 'an old delete is not replayed on a re-pushed branch')
+    assert.ok(deletedAt <= w.state().events.at(-1).at)
+  } finally { w.done() }
+})
+
+test('closing a closed PR only warns', () => {
+  const w = world()
+  try {
+    assert.equal(w.gh(['pr', 'close', '7']).code, 0)
+    assert.equal(w.gh(['pr', 'close', '7']).code, 0)
+    assert.equal(w.events('closed').length, 1)
   } finally { w.done() }
 })
