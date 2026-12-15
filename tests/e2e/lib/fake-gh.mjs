@@ -184,7 +184,6 @@ function selectPr(sel) {
 
 // Derived fields, computed fresh so pushes and merges show up the way they would on GitHub.
 function live(pr) {
-  if (pr.state === 'OPEN' && !refOid(pr.baseRefName)) { pr.state = 'CLOSED'; pr.closedAt = now(); record({ type: 'closed', pr: pr.number, by: 'base-deleted' }) }
   const head = pr.state === 'OPEN' ? (refOid(pr.headRefName) ?? pr.headRefOid) : pr.headRefOid
   if (head !== pr.headRefOid) { pr.headRefOid = head; dirty = true }
   const checks = checksFor(pr)
@@ -276,6 +275,7 @@ function mergePr(pr, by, method = 'squash') {
 
 // ---------- commands ------------------------------------------------------------------
 function cmdPr([sub, ...rest]) {
+  noticeDeletedBranches()
   if (!SHORTS[`pr ${sub}`]) unsupported(`pr ${sub}`)
   const { pos, flags } = parse(rest, `pr ${sub}`)
   switch (sub) {
@@ -340,6 +340,8 @@ function cmdPr([sub, ...rest]) {
       return flags['--auto'] ? '' : `✓ Squashed and merged pull request ${slug()}#${pr.number}\n`
     }
     case 'create': {
+      if (flags['--title'] == null || (flags['--body'] == null && flags['--body-file'] == null)) fail('must provide `--title` and `--body` (or `--fill` or `fill-first` or `--fillverbose`) when not running interactively')
+      if (String(flags['--head'] ?? '').includes(':')) unsupported('pr create --head owner:branch')
       const head = flags['--head'] ?? spawnSync('git', ['rev-parse', '--abbrev-ref', 'HEAD'], { encoding: 'utf8' }).stdout.trim()
       const headOid = refOid(head)
       if (!headOid) fail(`pull request create failed: GraphQL: Head sha can't be blank, Head ref must be a branch (createPullRequest)`)
@@ -350,7 +352,7 @@ function cmdPr([sub, ...rest]) {
         number, title: flags['--title'] ?? head, body: flags['--body'] ?? (flags['--body-file'] ? readBody(flags['--body-file']) : ''),
         state: 'OPEN', isDraft: !!flags['--draft'], headRefName: head, headRefOid: headOid, baseRefName: base,
         author: { login: state.viewer }, labels: [], reviews: [], reviewRequests: [], requiredApprovals: state.newPrRequiredApprovals ?? 0,
-        isCrossRepository: false, comments: [], checks: state.newPrChecks ?? [{ name: 'test' }],
+        isCrossRepository: false, comments: [], checks: state.newPrChecks ?? [{ name: 'test' }], createdAt: now(),
       }
       ;(state.prs ??= {})[String(number)] = pr
       record({ type: 'pr-created', pr: number, head, base })
@@ -359,7 +361,8 @@ function cmdPr([sub, ...rest]) {
     }
     case 'close': {
       const pr = selectPr(pos[0])
-      if (pr.state !== 'OPEN') fail(`Pull request ${slug()}#${pr.number} is already ${pr.state.toLowerCase()}`)
+      if (pr.state === 'MERGED') fail(`API call failed: Pull request ${slug()}#${pr.number} can't be closed because it was already merged`)
+      if (pr.state === 'CLOSED') { process.stderr.write(`! Pull request ${slug()}#${pr.number} is already closed\n`); return '' }
       if (flags['--comment']) addComment(pr, flags['--comment'])
       pr.headRefOid = refOid(pr.headRefName) ?? pr.headRefOid
       pr.state = 'CLOSED'; pr.closedAt = now()
@@ -389,29 +392,49 @@ function cmdPr([sub, ...rest]) {
 
 // `gh pr list --search`: free words must all appear in the title or body; `in:` and `is:pr`
 // / `is:open` qualifiers are understood, any other qualifier is reported, never ignored.
+const tokensOf = (t) => String(t ?? '').toLowerCase().split(/[^a-z0-9]+/).filter(Boolean)
+const tokens = tokensOf
 function searchMatcher(q) {
   const words = []
   let where = ['title', 'body']
   for (const t of q.match(/"[^"]*"|\S+/g) ?? []) {
     const m = t.match(/^([a-z]+):(.*)$/)
-    if (!m) { words.push(t.replace(/^"|"$/g, '').toLowerCase()); continue }
+    if (!m) { const w = tokensOf(t.replace(/^"|"$/g, '')).join(' '); if (w) words.push(w); continue }
     if (m[1] === 'in') { where = m[2].split(',').filter((w) => ['title', 'body'].includes(w)); if (!where.length) unsupported(`pr list --search ${t}`); continue }
     if (m[1] === 'is' && ['pr', 'open', 'merged', 'closed'].includes(m[2])) {
-      if (m[2] !== 'pr') words.push({ state: m[2].toUpperCase() })
+      if (m[2] !== 'pr') words.push({ state: m[2] === 'closed' ? ['CLOSED', 'MERGED'] : [m[2].toUpperCase()] })
       continue
     }
     unsupported(`pr list --search ${t}`)
   }
-  return (p) => words.every((w) => typeof w === 'object' ? p.state === w.state : where.some((f) => String(p[f] ?? '').toLowerCase().includes(w)))
+  return (p) => words.every((w) => typeof w === 'object' ? w.state.includes(p.state) : where.some((f) => tokens(p[f]).includes(w) || (w.includes(' ') && ` ${tokens(p[f]).join(' ')} `.includes(` ${tokensOf(w).join(' ')} `))))
 }
 
-// A branch deleted on GitHub closes every open PR that targets it, as GitHub does.
+// What GitHub does to open PRs when a branch is deleted: a PR headed by it closes; a PR based
+// on it is retargeted to the merged PR's base when the branch was that merged PR's head, and
+// closed otherwise.
+function onBranchGone(branch) {
+  const mergedHead = Object.values(state.prs ?? {}).find((p) => p.state === 'MERGED' && p.headRefName === branch && !p.isCrossRepository)
+  for (const p of Object.values(state.prs ?? {})) {
+    if (p.state !== 'OPEN') continue
+    if (p.headRefName === branch) { p.state = 'CLOSED'; p.closedAt = now(); record({ type: 'closed', pr: p.number, by: 'head-deleted' }) }
+    else if (p.baseRefName === branch && mergedHead) { p.baseRefName = mergedHead.baseRefName; record({ type: 'retargeted', pr: p.number, base: p.baseRefName, by: 'head-deleted-after-merge' }) }
+    else if (p.baseRefName === branch) { p.state = 'CLOSED'; p.closedAt = now(); record({ type: 'closed', pr: p.number, by: 'base-deleted' }) }
+  }
+}
 function deleteBranch(branch, via) {
   spawnSync('git', ['update-ref', '-d', `refs/heads/${branch}`], { cwd: REMOTE })
   record({ type: 'branch-deleted', branch, via })
+  onBranchGone(branch)
+}
+// A branch deleted with `git push --delete` is noticed the next time any PR is read.
+function noticeDeletedBranches() {
+  const gone = new Set()
   for (const p of Object.values(state.prs ?? {})) {
-    if (p.state === 'OPEN' && p.baseRefName === branch) { p.state = 'CLOSED'; p.closedAt = now(); record({ type: 'closed', pr: p.number, by: 'base-deleted' }) }
+    if (p.state !== 'OPEN') continue
+    for (const b of [p.baseRefName, p.headRefName]) if (!refOid(b)) gone.add(b)
   }
+  for (const b of gone) onBranchGone(b)
 }
 
 // GitHub refuses a review on your own PR except a comment, and so does the fake.

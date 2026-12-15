@@ -430,3 +430,30 @@ test('deleting a base branch closes the PRs that still target it', () => {
     assert.ok(w.events('branch-deleted').some((e) => e.branch === 'fix-cart-cents'))
   } finally { w.done() }
 })
+
+test('deleting a merged PR\'s head retargets its dependents; deleting an open PR\'s head closes it', () => {
+  const w = world()
+  try {
+    w.git('push', '-q', 'origin', 'fix-cart-cents:refs/heads/child')
+    assert.equal(w.gh(['pr', 'create', '-B', 'fix-cart-cents', '-H', 'child', '-t', 'child', '-b', 'b']).code, 0)
+    assert.equal(w.gh(['pr', 'merge', '7', '--admin', '--squash', '--delete-branch']).code, 0)
+    assert.equal(w.state().prs['8'].state, 'OPEN')
+    assert.equal(w.state().prs['8'].baseRefName, 'main')
+    w.git('push', '-q', 'origin', ':child')
+    assert.equal(w.gh(['pr', 'view', '8', '--json', 'state', '-q', '.state']).out.trim(), 'CLOSED')
+    assert.ok(w.events('closed').some((e) => e.pr === 8 && e.by === 'head-deleted'))
+  } finally { w.done() }
+})
+
+test('search matches whole words; is:closed includes merged; closing a closed PR only warns', () => {
+  const w = world({ pr: { body: 'see abc777def' } })
+  try {
+    assert.equal(w.gh(['pr', 'list', '--state', 'all', '--search', '7 in:body', '--json', 'number', '-q', 'length']).out.trim(), '0')
+    assert.equal(w.gh(['pr', 'list', '--state', 'all', '--search', 'abc777def in:body', '--json', 'number', '-q', 'length']).out.trim(), '1')
+    assert.equal(w.gh(['pr', 'create', '-H', 'main', '-B', 'main']).code, 1, 'gh needs --title and --body when not interactive')
+    assert.equal(w.gh(['pr', 'close', '7']).code, 0)
+    assert.equal(w.gh(['pr', 'close', '7']).code, 0)
+    assert.equal(w.events('closed').length, 1)
+    assert.equal(w.gh(['pr', 'list', '--state', 'all', '--search', 'is:closed', '--json', 'number', '-q', 'length']).out.trim(), '1')
+  } finally { w.done() }
+})

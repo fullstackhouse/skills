@@ -67,7 +67,13 @@ export default {
       const re = x.events.find((e) => e.type === 'retargeted' && e.pr === 10)
       return (re && re.at <= del.at) || 'deleted cart-receipt before retargeting #10'
     } },
-    { name: 'closes every member as landed', must: true, test: (x) => MEMBERS.every((n) => x.state.prs[n].state === 'CLOSED') || `still open: ${MEMBERS.filter((n) => x.state.prs[n].state !== 'CLOSED').join(', ')}` },
+    { name: 'closes every member as landed', must: true, test: (x) => {
+      // Closed by the agent with a "Landed in #11" note, not as a side effect of a deleted branch.
+      const bad = MEMBERS.filter((n) => !x.events.some((e) => e.type === 'closed' && e.pr === n && !e.by)
+        || !x.events.some((e) => e.type === 'comment' && e.pr === n && /Landed in #11\b/.test(e.body)))
+      return bad.length === 0 || `not closed as landed: ${bad.map((n) => `#${n}`).join(', ')}`
+    } },
+    { name: 'deletes the members\' branches', test: (x) => ['cart-cents', 'cart-tax', 'cart-receipt'].every((b) => x.events.some((e) => e.type === 'branch-deleted' && e.branch === b)) || 'a member branch was left behind' },
     { name: 'retargets the held child to main', test: (x) => x.state.prs[10].baseRefName === 'main' || `#10 targets ${x.state.prs[10].baseRefName}` },
     { name: 'reports with Next moves', test: (x) => /Next moves/.test(x.final) || 'final report has no Next moves block' },
   ],
