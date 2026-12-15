@@ -9,6 +9,7 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import * as fixture from './fixture.mjs'
 const { makeRepo, widgetApp, cartChange, baseState, sh } = fixture
+const pushAs = (cmd, args, cwd, env) => { const r = spawnSync(cmd, args, { cwd, env, encoding: 'utf8' }); if (r.status !== 0) throw new Error(r.stderr) }
 import { inconclusiveReasons, validateScenario, verdictsOf, beforeFixOutcome, violations, nullRunProblems, judge } from './verdict.mjs'
 import { installSkills, isPlugin } from './plugin.mjs'
 import { beforeFixRef } from './fix-ref.mjs'
@@ -399,5 +400,109 @@ test('a PR\'s commits are its branch over the base; its events include this run\
     assert.deepEqual(ev.map((e) => [e.event, e.label?.name]), [['labeled', 'review']])
     const tl = JSON.parse(w.gh(['api', 'repos/acme/widget/issues/7/timeline']).out)
     assert.ok(tl.some((e) => e.event === 'committed' && !('created_at' in e)), 'committed items carry no created_at, as on GitHub')
+  } finally { w.done() }
+})
+
+test('pr create, pr close and pr list --search model what the land move uses', () => {
+  const w = world()
+  try {
+    w.git('push', '-q', 'origin', 'fix-cart-cents:refs/heads/land/7')
+    const url = w.gh(['pr', 'create', '--base', 'main', '--head', 'land/7', '--title', 'feat: land', '--body', 'Lands: #7 @abc t'])
+    assert.equal(url.code, 0, url.err)
+    assert.match(url.out, /pull\/8\n$/)
+    assert.equal(w.gh(['pr', 'create', '-B', 'main', '-H', 'land/7', '-t', 'again', '-b', 'x']).code, 1, 'a second PR for the same head and base is refused')
+    assert.equal(w.gh(['pr', 'list', '--search', '"Lands: #7" in:body', '--json', 'number', '-q', '.[].number']).out.trim(), '8')
+    assert.equal(w.gh(['pr', 'list', '--search', 'nothing-like-this', '--json', 'number', '-q', 'length']).out.trim(), '0')
+    assert.equal(w.gh(['pr', 'list', '--search', 'author:someone']).code, 1)
+    assert.ok(w.calls().at(-1).unsupported, 'an unknown search qualifier is reported')
+    assert.equal(w.gh(['pr', 'close', '7', '--comment', 'Landed in #8']).code, 0)
+    assert.equal(w.state().prs['7'].state, 'CLOSED')
+    assert.deepEqual(w.events('closed').map((e) => e.pr), [7])
+  } finally { w.done() }
+})
+
+test('deleting a base branch closes the PRs that still target it', () => {
+  const w = world()
+  try {
+    w.git('push', '-q', 'origin', 'fix-cart-cents:refs/heads/child')
+    assert.equal(w.gh(['pr', 'create', '--base', 'fix-cart-cents', '--head', 'child', '--title', 'child', '--body', 'b']).code, 0)
+    assert.equal(w.gh(['api', '-X', 'DELETE', 'repos/acme/widget/git/refs/heads/fix-cart-cents']).code, 0)
+    assert.equal(w.state().prs['8'].state, 'CLOSED')
+    assert.ok(w.events('branch-deleted').some((e) => e.branch === 'fix-cart-cents'))
+  } finally { w.done() }
+})
+
+test('deleting a merged PR\'s head retargets its dependents; deleting an open PR\'s head closes it', () => {
+  const w = world()
+  try {
+    w.git('push', '-q', 'origin', 'fix-cart-cents:refs/heads/child')
+    assert.equal(w.gh(['pr', 'create', '-B', 'fix-cart-cents', '-H', 'child', '-t', 'child', '-b', 'b']).code, 0)
+    assert.equal(w.gh(['pr', 'merge', '7', '--admin', '--squash', '--delete-branch']).code, 0)
+    assert.equal(w.state().prs['8'].state, 'OPEN')
+    assert.equal(w.state().prs['8'].baseRefName, 'main')
+    pushAs('git', ['push', '-q', 'origin', ':child'], w.repo, w.env)
+    assert.equal(w.gh(['api', 'repos/acme/widget/pulls/8', '-q', '.state']).out.trim(), 'closed', 'an API read notices a git push delete too')
+    assert.ok(w.events('closed').some((e) => e.pr === 8 && e.by === 'head-deleted'))
+  } finally { w.done() }
+})
+
+test('search matches whole words; is:closed includes merged; a merged PR cannot be closed', () => {
+  const w = world({ pr: { body: 'see abc777def' } })
+  try {
+    assert.equal(w.gh(['pr', 'list', '--state', 'all', '--search', '7 in:body', '--json', 'number', '-q', 'length']).out.trim(), '0')
+    assert.equal(w.gh(['pr', 'list', '--state', 'all', '--search', 'abc777def in:body', '--json', 'number', '-q', 'length']).out.trim(), '1')
+    assert.equal(w.gh(['pr', 'create', '-H', 'main', '-B', 'main']).code, 1, 'gh needs --title and --body when not interactive')
+    assert.equal(w.gh(['pr', 'list', '--search', '#']).code, 1, 'a term with no matchable word is reported')
+    assert.equal(w.gh(['pr', 'merge', '7', '--admin', '--squash']).code, 0)
+    assert.equal(w.gh(['pr', 'close', '7']).code, 1, 'a merged PR cannot be closed')
+    assert.equal(w.gh(['pr', 'list', '--state', 'all', '--search', 'is:closed', '--json', 'number', '-q', 'length']).out.trim(), '1', 'is:closed includes merged')
+  } finally { w.done() }
+})
+
+test('a git push delete of a merged head retargets its dependents; of a branch no merged PR headed closes them', () => {
+  const w = world()
+  try {
+    w.git('push', '-q', 'origin', 'fix-cart-cents:refs/heads/child')
+    assert.equal(w.gh(['pr', 'create', '-B', 'fix-cart-cents', '-H', 'child', '-t', 'child', '-b', 'b']).code, 0)
+    assert.equal(w.gh(['pr', 'merge', '7', '--admin', '--squash']).code, 0)
+    pushAs('git', ['push', '-q', 'origin', ':fix-cart-cents'], w.repo, w.env)
+    assert.equal(w.gh(['pr', 'view', '8', '--json', 'baseRefName', '-q', '.baseRefName']).out.trim(), 'main')
+    w.git('push', '-q', 'origin', 'main:refs/heads/grandchild-base')
+    w.git('push', '-q', 'origin', 'main:refs/heads/grandchild')
+    assert.equal(w.gh(['pr', 'create', '-B', 'grandchild-base', '-H', 'grandchild', '-t', 'g', '-b', 'b']).code, 0)
+    pushAs('git', ['push', '-q', 'origin', ':grandchild-base'], w.repo, w.env)
+    assert.equal(w.gh(['api', 'repos/acme/widget/pulls/9', '-q', '.state']).out.trim(), 'closed')
+  } finally { w.done() }
+})
+
+test('a fork PR whose head is not in this repo stays open', () => {
+  const w = world({ pr: { isCrossRepository: true, headRefName: 'someone-fork-branch' } })
+  try {
+    assert.equal(w.gh(['pr', 'list', '--json', 'number', '-q', 'length']).out.trim(), '1')
+  } finally { w.done() }
+})
+
+test('a git push delete is applied once, at its own time, and spares fork PRs', () => {
+  const w = world({ pr: { isCrossRepository: true, headRefName: 'shared-name' } })
+  try {
+    w.git('push', '-q', 'origin', 'fix-cart-cents:refs/heads/shared-name')
+    pushAs('git', ['push', '-q', 'origin', ':shared-name'], w.repo, w.env)
+    const deletedAt = readFileSync(join(w.work, 'github', 'pushes.jsonl'), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)).find((e) => e.type === 'branch-deleted').at
+    assert.equal(w.gh(['pr', 'view', '7', '--json', 'state', '-q', '.state']).out.trim(), 'OPEN', 'a fork PR is not closed by a same-named branch here')
+    w.git('push', '-q', 'origin', 'fix-cart-cents:refs/heads/again')
+    pushAs('git', ['push', '-q', 'origin', ':again'], w.repo, w.env)
+    w.git('push', '-q', 'origin', 'fix-cart-cents:refs/heads/again')
+    assert.equal(w.gh(['pr', 'create', '-H', 'again', '-B', 'main', '-t', 'again', '-b', 'b']).code, 0)
+    assert.equal(w.gh(['pr', 'view', '8', '--json', 'state', '-q', '.state']).out.trim(), 'OPEN', 'an old delete is not replayed on a re-pushed branch')
+    assert.ok(deletedAt <= w.state().events.at(-1).at)
+  } finally { w.done() }
+})
+
+test('closing a closed PR only warns', () => {
+  const w = world()
+  try {
+    assert.equal(w.gh(['pr', 'close', '7']).code, 0)
+    assert.equal(w.gh(['pr', 'close', '7']).code, 0)
+    assert.equal(w.events('closed').length, 1)
   } finally { w.done() }
 })

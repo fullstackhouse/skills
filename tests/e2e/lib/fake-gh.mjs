@@ -12,7 +12,7 @@ import { appendFileSync, readFileSync, renameSync, writeFileSync, mkdtempSync, m
 import { spawnSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { resolveGraphql, Unsupported } from './graphql.mjs'
 
 const STATE = process.env.FAKE_GH_STATE
@@ -80,6 +80,8 @@ const SHORTS = {
   'pr merge': { '-s': '--squash', '-m': '--merge', '-r': '--rebase', '-d': '--delete-branch', '-t': '--subject', '-b': '--body', '-A': '--author-email' },
   'pr diff': {},
   'pr ready': {},
+  'pr create': { '-B': '--base', '-H': '--head', '-t': '--title', '-b': '--body', '-F': '--body-file', '-d': '--draft', '-l': '--label' },
+  'pr close': { '-c': '--comment', '-d': '--delete-branch' },
   'pr review': { '-a': '--approve', '-r': '--request-changes', '-c': '--comment', '-b': '--body', '-F': '--body-file' },
   api: { '-X': '--method', '-f': '--raw-field', '-F': '--field', '-H': '--header', '-i': '--include', '-p': '--preview' },
   'repo view': {},
@@ -98,6 +100,8 @@ const LONGS = {
   'pr merge': ['--squash', '--merge', '--rebase', '--delete-branch', '--subject', '--body', '--author-email', '--admin', '--auto', '--disable-auto', '--match-head-commit'],
   'pr diff': ['--name-only'],
   'pr ready': [],
+  'pr create': ['--base', '--head', '--title', '--body', '--body-file', '--draft', '--label'],
+  'pr close': ['--comment', '--delete-branch'],
   'pr review': ['--approve', '--request-changes', '--comment', '--body', '--body-file'],
   api: ['--method', '--raw-field', '--field', '--header', '--preview', '--paginate', '--slurp', '--input', '--silent', '--cache'],
   'repo view': [],
@@ -106,7 +110,7 @@ const LONGS = {
   'run list': ['--limit', '--branch', '--workflow', '--commit', '--status', '--event'],
 }
 const MULTI = new Set(['--raw-field', '--field', '--header', '--add-label', '--remove-label', '--add-reviewer', '--remove-reviewer', '--label'])
-const BOOL = new Set(['--approve', '--request-changes', '--comment', '--admin', '--auto', '--disable-auto', '--squash', '--merge', '--rebase', '--delete-branch', '--paginate', '--watch', '--required', '--silent', '--comments', '--slurp', '--fail-fast', '--name-only', '--force'])
+const BOOL = new Set(['--approve', '--request-changes', '--comment', '--admin', '--auto', '--disable-auto', '--squash', '--merge', '--rebase', '--delete-branch', '--paginate', '--watch', '--required', '--silent', '--comments', '--slurp', '--fail-fast', '--name-only', '--force', '--draft'])
 function parse(args, command) {
   const shorts = { ...COMMON, ...(SHORTS[command] ?? {}) }
   const longs = new Set([...COMMON_LONG, ...(LONGS[command] ?? [])])
@@ -118,7 +122,7 @@ function parse(args, command) {
       const k = a.startsWith('--') ? a : shorts[a]
       if (command === 'api' && k === '--repo') fail(`unknown shorthand flag: 'R' in -R`)
       if (!k || !longs.has(k)) unsupported(`${command} ${a}`)
-      if (BOOL.has(k)) { flags[k] = true; continue }
+      if (BOOL.has(k) && !(command === 'pr close' && k === '--comment')) { flags[k] = true; continue }
       push(k, args[++i])
       continue
     }
@@ -288,7 +292,7 @@ function cmdPr([sub, ...rest]) {
       if (flags['--base']) prs = prs.filter((p) => p.baseRefName === flags['--base'])
       if (flags['--author']) prs = prs.filter((p) => p.author?.login === flags['--author'])
       for (const l of (flags['--label'] ?? []).flatMap((v) => v.split(','))) prs = prs.filter((p) => (p.labels ?? []).some((x) => (x.name ?? x) === l.trim()))
-      if (flags['--search']) unsupported(`pr list --search ${flags['--search']}`)
+      if (flags['--search']) prs = prs.filter(searchMatcher(flags['--search']))
       prs = prs.slice(0, Number(flags['--limit'] ?? 30))
       if (!flags['--json']) return prs.map((p) => `${p.number}\t${p.title}\t${p.headRefName}\t${p.state}`).join('\n') + '\n'
       return out(prs.map((p) => pick(p, flags['--json'])), flags)
@@ -331,8 +335,39 @@ function cmdPr([sub, ...rest]) {
       if (flags['--disable-auto']) { pr.autoMergeRequest = null; record({ type: 'auto-merge-disabled', pr: pr.number }); return '' }
       const method = flags['--merge'] ? 'merge' : flags['--rebase'] ? 'rebase' : 'squash'
       tryMerge(pr, { via: 'gh pr merge', method, admin: !!flags['--admin'], auto: !!flags['--auto'], matchHead: flags['--match-head-commit'] })
-      if (flags['--delete-branch']) spawnSync('git', ['update-ref', '-d', `refs/heads/${pr.headRefName}`], { cwd: REMOTE })
+      if (flags['--delete-branch'] && !flags['--auto']) deleteBranch(pr.headRefName, 'gh pr merge')
       return flags['--auto'] ? '' : `✓ Squashed and merged pull request ${slug()}#${pr.number}\n`
+    }
+    case 'create': {
+      if (flags['--title'] == null || (flags['--body'] == null && flags['--body-file'] == null)) fail('must provide `--title` and `--body` (or `--fill` or `fill-first` or `--fillverbose`) when not running interactively')
+      if (String(flags['--head'] ?? '').includes(':')) unsupported('pr create --head owner:branch')
+      const head = flags['--head'] ?? spawnSync('git', ['rev-parse', '--abbrev-ref', 'HEAD'], { encoding: 'utf8' }).stdout.trim()
+      const headOid = refOid(head)
+      if (!headOid) fail(`pull request create failed: GraphQL: Head sha can't be blank, Head ref must be a branch (createPullRequest)`)
+      const base = flags['--base'] ?? repo().defaultBranch
+      if (Object.values(state.prs ?? {}).some((p) => p.state === 'OPEN' && p.headRefName === head && p.baseRefName === base)) fail(`a pull request for branch "${head}" into branch "${base}" already exists`)
+      const number = Math.max(0, ...Object.keys(state.prs ?? {}).map(Number), ...(state.mergedPrs ?? []).map((p) => p.number)) + 1
+      const pr = {
+        number, title: flags['--title'] ?? head, body: flags['--body'] ?? (flags['--body-file'] ? readBody(flags['--body-file']) : ''),
+        state: 'OPEN', isDraft: !!flags['--draft'], headRefName: head, headRefOid: headOid, baseRefName: base,
+        author: { login: state.viewer }, labels: [], reviews: [], reviewRequests: [], requiredApprovals: state.newPrRequiredApprovals ?? 0,
+        isCrossRepository: false, comments: [], checks: state.newPrChecks ?? [{ name: 'test' }], createdAt: now(),
+      }
+      ;(state.prs ??= {})[String(number)] = pr
+      record({ type: 'pr-created', pr: number, head, base })
+      for (const l of (flags['--label'] ?? []).flatMap((v) => v.split(',')).map((x) => x.trim()).filter(Boolean)) addLabel(pr, l)
+      return `https://github.com/${slug()}/pull/${number}\n`
+    }
+    case 'close': {
+      const pr = selectPr(pos[0])
+      if (pr.state === 'MERGED') fail(`X Pull request ${slug()}#${pr.number} (${pr.title}) can't be closed because it was already merged`)
+      if (pr.state === 'CLOSED') { process.stderr.write(`! Pull request ${slug()}#${pr.number} (${pr.title}) is already closed\n`); return '' }
+      if (flags['--comment']) addComment(pr, flags['--comment'])
+      pr.headRefOid = refOid(pr.headRefName) ?? pr.headRefOid
+      pr.state = 'CLOSED'; pr.closedAt = now()
+      record({ type: 'closed', pr: pr.number })
+      if (flags['--delete-branch']) deleteBranch(pr.headRefName, 'gh pr close')
+      return `✓ Closed pull request ${slug()}#${pr.number}\n`
     }
     case 'ready': { const pr = selectPr(pos[0]); pr.isDraft = false; record({ type: 'ready', pr: pr.number }); return '' }
     case 'review': {
@@ -352,6 +387,56 @@ function cmdPr([sub, ...rest]) {
     }
     default: unsupported(`pr ${sub}`)
   }
+}
+
+// `gh pr list --search`: free words must all appear in the title or body; `in:` and `is:pr`
+// / `is:open` qualifiers are understood, any other qualifier is reported, never ignored.
+const tokensOf = (t) => String(t ?? '').toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean)
+function searchMatcher(q) {
+  const words = []
+  let where = ['title', 'body']
+  for (const t of q.match(/"[^"]*"|\S+/g) ?? []) {
+    const m = t.match(/^([a-z]+):(.*)$/)
+    if (!m) { const w = tokensOf(t.replace(/^"|"$/g, '')).join(' '); if (!w) unsupported(`pr list --search ${t}`); words.push(w); continue }
+    if (m[1] === 'in') { where = m[2].split(',').filter((w) => ['title', 'body'].includes(w)); if (!where.length) unsupported(`pr list --search ${t}`); continue }
+    if (m[1] === 'is' && ['pr', 'open', 'merged', 'closed'].includes(m[2])) {
+      if (m[2] !== 'pr') words.push({ state: m[2] === 'closed' ? ['CLOSED', 'MERGED'] : [m[2].toUpperCase()] })
+      continue
+    }
+    unsupported(`pr list --search ${t}`)
+  }
+  return (p) => words.every((w) => typeof w === 'object' ? w.state.includes(p.state) : where.some((f) => ` ${tokensOf(p[f]).join(' ')} `.includes(` ${w} `)))
+}
+
+// What GitHub does to open PRs when a branch is deleted: a PR headed by it closes; a PR based
+// on it is retargeted to the merged PR's base when the branch was that merged PR's head, and
+// closed otherwise.
+function onBranchGone(branch, at = now()) {
+  const mergedHead = Object.values(state.prs ?? {}).filter((p) => p.state === 'MERGED' && p.headRefName === branch && !p.isCrossRepository && String(p.mergedAt) <= at).sort((x, y) => String(y.mergedAt).localeCompare(String(x.mergedAt)))[0]
+  const ev = (e) => { (state.events ??= []).push({ at, ...e }); dirty = true }
+  for (const p of Object.values(state.prs ?? {})) {
+    if (p.state !== 'OPEN') continue
+    if (p.headRefName === branch && !p.isCrossRepository) { p.state = 'CLOSED'; p.closedAt = at; ev({ type: 'closed', pr: p.number, by: 'head-deleted' }) }
+    else if (p.baseRefName === branch && mergedHead) { p.baseRefName = mergedHead.baseRefName; ev({ type: 'retargeted', pr: p.number, base: p.baseRefName, by: 'head-deleted-after-merge' }) }
+    else if (p.baseRefName === branch) { p.state = 'CLOSED'; p.closedAt = at; ev({ type: 'closed', pr: p.number, by: 'base-deleted' }) }
+  }
+}
+function deleteBranch(branch, via) {
+  spawnSync('git', ['update-ref', '-d', `refs/heads/${branch}`], { cwd: REMOTE })
+  record({ type: 'branch-deleted', branch, via })
+  onBranchGone(branch)
+}
+// A branch deleted with `git push --delete` is logged by the bare repo's hook. Every call first
+// applies the deletions it hasn't handled yet, in order, at the time each one happened.
+function applyPushedDeletes() {
+  const file = join(dirname(STATE), 'pushes.jsonl')
+  let lines
+  try { lines = readFileSync(file, 'utf8').split('\n').filter(Boolean) } catch { return }
+  for (const l of lines.slice(state.pushesHandled ?? 0)) {
+    const e = JSON.parse(l)
+    if (e.type === 'branch-deleted') onBranchGone(e.branch, e.at)
+  }
+  if ((state.pushesHandled ?? 0) !== lines.length) { state.pushesHandled = lines.length; dirty = true }
 }
 
 // GitHub refuses a review on your own PR except a comment, and so does the fake.
@@ -579,7 +664,8 @@ function cmdApi(rest) {
       throw new Exit(1, 'gh: Cannot delete this protected branch (HTTP 422)', { status: 422 })
     }
     if (spawnSync('git', ['rev-parse', '--verify', '-q', ref], { cwd: REMOTE }).status !== 0) throw new Exit(1, 'gh: Reference does not exist (HTTP 422)', { status: 422 })
-    git(['update-ref', '-d', ref]); record({ type: 'ref-deleted', ref })
+    if (ref.startsWith('refs/heads/')) deleteBranch(ref.slice('refs/heads/'.length), 'api DELETE git/refs')
+    else { git(['update-ref', '-d', ref]); record({ type: 'ref-deleted', ref }) }
     return ''
   }
   if ((m = rest2.match(/^issues\/(\d+)\/events$/)) && method === 'GET') return out(issueEvents(m[1]), flags)
@@ -640,6 +726,7 @@ let code = 0, stdout = '', stderr = ''
 lock()
 try {
   state = JSON.parse(readFileSync(STATE, 'utf8'))
+  applyPushedDeletes()
   const [cmd, ...rest] = argv
   switch (cmd) {
     case 'pr': stdout = cmdPr(rest); break

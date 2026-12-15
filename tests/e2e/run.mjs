@@ -154,6 +154,8 @@ async function runOnce(s, plugin, n) {
     GIT_CONFIG_GLOBAL: gitConfig,
   }
   const out = await runClaude({ cwd: world.repo, prompt: world.prompt, plugin: isPlugin(plugin) ? plugin : null, env, logFile: join(work, 'transcript.jsonl'), github: join(work, 'github') })
+  // One last fake call applies any branch the agent deleted with `git push` after its last gh call.
+  spawnSync('node', [join(HERE, 'lib', 'fake-gh.mjs'), '--version'], { cwd: world.repo, env, stdio: 'ignore' })
   const finalState = JSON.parse(readFileSync(ghState, 'utf8'))
   const calls = readFileSync(ghLog, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l))
   const pushesFile = join(work, 'github', 'pushes.jsonl')
