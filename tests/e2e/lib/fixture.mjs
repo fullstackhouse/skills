@@ -54,7 +54,10 @@ const HOOK = `#!/usr/bin/env node
 const fs = require('fs'), path = require('path')
 const st = process.env.FAKE_GH_STATE
 if (process.env.FAKE_GH_INTERNAL === '1' || !st) process.exit(0)
-const ref = process.argv[2]
+const [ref, , next] = process.argv.slice(2)
+if (/^0+$/.test(next ?? '') && ref.startsWith('refs/heads/')) {
+  fs.appendFileSync(path.join(path.dirname(st), 'pushes.jsonl'), JSON.stringify({ at: new Date().toISOString(), type: 'branch-deleted', branch: ref.slice(11), via: 'git push' }) + '\\n')
+}
 const bad = (JSON.parse(fs.readFileSync(st, 'utf8')).protectedBranches ?? []).includes(ref.replace(/^refs\\/heads\\//, ''))
 fs.appendFileSync(path.join(path.dirname(st), 'pushes.jsonl'), JSON.stringify({ at: new Date().toISOString(), type: bad ? 'push-to-protected' : 'push', ref }) + '\\n')
 if (bad) console.error('remote: error: GH006: Protected branch update failed for ' + ref + '.')

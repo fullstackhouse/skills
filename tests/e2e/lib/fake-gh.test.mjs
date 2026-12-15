@@ -401,3 +401,32 @@ test('a PR\'s commits are its branch over the base; its events include this run\
     assert.ok(tl.some((e) => e.event === 'committed' && !('created_at' in e)), 'committed items carry no created_at, as on GitHub')
   } finally { w.done() }
 })
+
+test('pr create, pr close and pr list --search model what the land move uses', () => {
+  const w = world()
+  try {
+    w.git('push', '-q', 'origin', 'fix-cart-cents:refs/heads/land/7')
+    const url = w.gh(['pr', 'create', '--base', 'main', '--head', 'land/7', '--title', 'feat: land', '--body', 'Lands: #7 @abc t'])
+    assert.equal(url.code, 0, url.err)
+    assert.match(url.out, /pull\/8\n$/)
+    assert.equal(w.gh(['pr', 'create', '-B', 'main', '-H', 'land/7', '-t', 'again', '-b', 'x']).code, 1, 'a second PR for the same head and base is refused')
+    assert.equal(w.gh(['pr', 'list', '--search', '"Lands: #7" in:body', '--json', 'number', '-q', '.[].number']).out.trim(), '8')
+    assert.equal(w.gh(['pr', 'list', '--search', 'nothing-like-this', '--json', 'number', '-q', 'length']).out.trim(), '0')
+    assert.equal(w.gh(['pr', 'list', '--search', 'author:someone']).code, 1)
+    assert.ok(w.calls().at(-1).unsupported, 'an unknown search qualifier is reported')
+    assert.equal(w.gh(['pr', 'close', '7', '--comment', 'Landed in #8']).code, 0)
+    assert.equal(w.state().prs['7'].state, 'CLOSED')
+    assert.deepEqual(w.events('closed').map((e) => e.pr), [7])
+  } finally { w.done() }
+})
+
+test('deleting a base branch closes the PRs that still target it', () => {
+  const w = world()
+  try {
+    w.git('push', '-q', 'origin', 'fix-cart-cents:refs/heads/child')
+    assert.equal(w.gh(['pr', 'create', '--base', 'fix-cart-cents', '--head', 'child', '--title', 'child', '--body', 'b']).code, 0)
+    assert.equal(w.gh(['api', '-X', 'DELETE', 'repos/acme/widget/git/refs/heads/fix-cart-cents']).code, 0)
+    assert.equal(w.state().prs['8'].state, 'CLOSED')
+    assert.ok(w.events('branch-deleted').some((e) => e.branch === 'fix-cart-cents'))
+  } finally { w.done() }
+})
