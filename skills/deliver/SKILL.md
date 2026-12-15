@@ -189,10 +189,12 @@ Independent PRs on the release target get no land move: a merge queue already ba
    - Each member's base must be the release target or another remaining member's head branch. Otherwise its head carries code no listed PR's review covers: drop it too.
    - Each member's head must be the one the instruction names, or a later one that passes [same change](#same-change) against its base. Otherwise drop it as `changed since approval`.
    - Stop when fewer than two members remain, and offer the per-PR moves instead.
-   - Under `--to`, [disarm](#disarm) every member that remains, so none merges on its own while the landing PR is in flight.
+   - Under `--to`, [disarm](#disarm) every member that remains, so none merges on its own while the landing PR is in flight. A member is never pushed, so the label-free auto-queue case only dequeues it and carries on.
 2. **Find the landing PR.** Reuse the first of these that exists:
-   - an open same-repo PR whose head branch is `land/<first member's number>` (an earlier land run). [Disarm](#disarm) it before any push, whatever `--to` says;
+   - an open same-repo PR whose head branch is `land/<first member's number>` (an earlier land run);
    - a combined preview that carries no hard-stop label, was opened by the clicker's login, and passes step 4 with its head checked out. A draft is fine: mark it ready. Each of its commits that is neither a merge nor a member's commit is either a **fix** the combination needs (a stub, a baseline, a semantic conflict) or **preview-only** (preview data, a do-not-merge note). Judge each one from its diff. A preview-only commit rules the preview out.
+
+   [Disarm](#disarm) a reused landing PR before any push, whatever `--to` says.
 
    With neither, build a new one in step 3. A combined preview's fix commits are then cherry-picked onto it after the build, and its merge commits are the reference for the same conflicts. When the release target has moved since, three-way merge a resolution in (`git merge-file`) rather than copying it.
 3. **Build:**
@@ -218,8 +220,8 @@ Independent PRs on the release target get no land move: a merge queue already ba
 
 <a id="after-a-landing-merge"></a>**After a landing merge**, which [Phase 7b](#7b-tracker--close-the-task) runs on every merge path. It is idempotent, so a resumed run repeats it safely:
 1. For each `Lands:` line whose member is still open, check that its head is the `Lands:` head and is contained in the landing PR's merged head (`git merge-base --is-ancestor`). If both hold, close the member with "Landed in #<L> (<merge sha>)." Otherwise leave it open and report `#<m> moved after landing: <sha>`.
-2. For each open PR based on a closed member's head branch, including members left open in step 1: retarget it to the release target, then comment that its next delivery uses `--parent <L> --parent-head <that member's head>`. If a retarget fails, keep that member's branch and report `blocked: retarget failed`.
-3. Delete the remote head branches of the closed same-repo members, except any a failed retarget kept. Deleting a base branch closes every PR that still targets it, which is why step 2 comes first.
+2. For each open PR based on a closed member's head branch, including members left open in step 1: retarget it to the release target, then comment that its next delivery uses `--parent <L> --parent-head <psha>`. `<psha>` is the PR's own `Lands:` head for a member left open in step 1 (its commits up to there already landed), else the `Lands:` head of the closed member it was based on. If a retarget fails, keep that member's branch and report `blocked: retarget failed`.
+3. Delete the remote head branch of each member step 1 closed as landed, same-repo only, except one a failed retarget kept or one that heads another open PR. Delete with a lease on its `Lands:` head: `git push --force-with-lease=refs/heads/<b>:<Lands head> origin :refs/heads/<b>`; a rejected lease keeps the branch. Deleting a base branch closes every PR that still targets it, which is why step 2 comes first.
 4. Comment "Superseded by #<L>" on a combined preview that was not reused (unless that comment is already there), and close it if the clicker opened it.
 
 ## Deliver to a level
@@ -285,7 +287,7 @@ It compares `git patch-id --verbatim` of `git diff <merge-base>..<head>` for eac
    ```
    Then, in order:
    - **Already `MERGED`:**
-     - `headRefOid` equals `<sha>`, passes same change, or this account's FYI (`gh api user --jq .login`) names it re-proven: the merge is proven. Run Phase 7b if it hasn't run (a run that died after the merge), and for a landing PR always run [After a landing merge](#after-a-landing-merge), then go to step 9.
+     - `headRefOid` equals `<sha>`, passes same change, or this account's FYI (`gh api user --jq .login`) names it re-proven: the merge is proven. Run Phase 7b if it hasn't run (a run that died after the merge); if it has, a landing PR still runs [After a landing merge](#after-a-landing-merge). Then go to step 9.
      - Otherwise, with `--parent`: fetch `<sha>`, `<psha>` and `mergeCommit.oid`. If any is missing, report `blocked: cannot verify the merged change`. If all three are present, compare `git diff <mergeCommit.oid>^ <mergeCommit.oid>` with `<psha>..<sha>` by patch-id: equal means the merge is proven, run Phase 7b if it hasn't run, then go to step 9; different means `blocked: merged with a different change`.
      - Otherwise: report `blocked: merged with a different change`.
    - **Hard stop:** report `blocked: <reason>` and stop when any of these holds. A click never overrides one:
@@ -293,7 +295,7 @@ It compares `git patch-id --verbatim` of `git diff <merge-base>..<head>` for eac
      - it carries a hard-stop label (`stops` in [references/labels.md](references/labels.md): `holds[]` plus `qaFailed`, by default `do-not-merge`, `blocked`, `qa-failed`), or a label the repo's docs name as merge-blocking;
      - a latest review by anyone but the clicker is `CHANGES_REQUESTED`;
      - a person (an author whose `__typename` is not `Bot`; GraphQL logins carry no `[bot]` suffix) opened a review thread that is unresolved: `gh api graphql -f query='query{repository(owner:"<o>",name:"<r>"){pullRequest(number:<N>){reviewThreads(first:100){totalCount nodes{isResolved comments(first:1){nodes{author{__typename login}}}}}}}}'`. If `totalCount` is above 100, report `blocked: too many threads to verify`. An unresolved bot thread is not a hard stop; Phase 6b works it in step 5.
-   - **A landing PR's members:** for each `Lands:` line, the member must still be open (or closed as landed by this PR), with no hard stop above and its head at the `Lands:` head. Commits added to the landing PR since Land step 4 are judged like any PR's, by step 2. Otherwise report `changed since approval` and offer the land move again. Step 8 repeats this before it merges or enqueues.
+   - **A landing PR's members:** for each `Lands:` line, the member must still be open (or closed as landed by this PR), with no hard stop above and its head at the `Lands:` head. Commits added to the landing PR since Land step 4 are judged like any PR's, by step 2. A member's hard stop reports `blocked: <reason> on #<m>`; a moved head reports `changed since approval`, and the members' Next moves offer the land move again. Step 8 repeats this before it merges or enqueues.
    - **Not a feature branch:** `headRefName` is a release target, or a protected branch (`gh api repos/$SLUG/branches/<headRefName> --jq .protected`), or the PR comes from a fork. Report `blocked: head is not a feature branch` and stop.
 2. **Head check.** If `headRefOid` differs from the approved head, apply the approval rule above: the same change carries on, an [update after approval](#update-after-approval) carries on to be re-proven, anything else stops there. Each later return to this step that accepts a head runs `git checkout --detach <sha>` in `$WT` (made as step 3 makes it, if this run had none) and goes on from step 5, so steps 5–7 re-prove it before step 8.
 3. **Setup.** When the current checkout is the PR's branch at `<sha>`, work in it. Otherwise:
