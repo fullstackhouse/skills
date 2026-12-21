@@ -197,26 +197,27 @@ Independent PRs on the release target get no land move: a merge queue already ba
    [Disarm](#disarm) a reused landing PR before any push, whatever `--to` says.
 
    With neither, build a new one in step 3. A combined preview's fix commits are then cherry-picked onto it after the build, and its merge commits are the reference for the same conflicts. When the release target has moved since, three-way merge a resolution in (`git merge-file`) rather than copying it.
-3. **Build:**
+3. **Build** in this checkout, not a new worktree: Claude Code's sandbox refuses writes to a linked worktree's git folder. Note the branch you are on, and stop with `blocked: uncommitted changes` if `git status --porcelain` prints anything. Then:
    ```bash
-   git fetch origin <target> $(for n in <members>; do printf 'pull/%s/head ' "$n"; done)
-   WT=$(mktemp -d); git worktree add -B land/<first> "$WT" <existing landing head, else origin/<target>>
-   "${CLAUDE_SKILL_DIR}/scripts/land-stack.sh" build origin/<target> '#<a>=<head>' '#<b>=<head>' …
+   git fetch origin <target> pull/<a>/head pull/<b>/head …
+   git switch --no-track -C land/<first> <existing landing head, else origin/<target>>
+   "${CLAUDE_SKILL_DIR}/scripts/land-stack.sh" build origin/<target> '#<a>@<head>' '#<b>@<head>' …
    ```
+   Write each command out in full, as above: no `$(…)`, loops, or variables set from them. The sandbox can't check those before they run, so it asks, and a headless run is refused. `--no-track` keeps git from writing an upstream to `.git/config`, which the sandbox also refuses.
    - The build merges only the heads no later member contains.
    - Exit 3 means a conflict. Resolve it so that every member and the release target keep doing what they did, `git add` the files, `git commit --no-edit`, and rerun.
    - If it can't be resolved that way, report `blocked: conflict between #<x> and #<y>`.
    - Exit 2 means an unknown or unfetched head: fetch it and rerun.
    - On a reused landing branch, step 4 can fail because a member was dropped or moved since. Then rebuild from `origin/<target>` and, once steps 4–5 pass, push with `--force-with-lease`, after disarming the landing PR.
-4. **Verify:** run `"${CLAUDE_SKILL_DIR}/scripts/land-stack.sh" verify origin/<target> <the same members> fix:<sha>…`, passing as `fix:` only the commits this run made in step 5 and the preview fixes it cherry-picked. It fails on a missing member, or on an `extra` commit that is neither a merge nor a listed fix.
+4. **Verify:** on `land/<first>`, run `"${CLAUDE_SKILL_DIR}/scripts/land-stack.sh" verify origin/<target> <the same members> fix:<sha>…`, passing as `fix:` only the commits this run made in step 5 and the preview fixes it cherry-picked. It fails on a missing member, or on an `extra` commit that is neither a merge nor a listed fix.
 5. **Run Phases 1–3 on the landing branch** as on any branch: checks, the confidentiality gate, and the review of its whole diff. The review costs tokens, not CI, and it is the landing PR's review proof. A check that fails only on the combination (a budget, a baseline, a generated file) gets a fix commit; run step 4 again with it.
 6. **Title, body, labels.**
-   - **Title:** `"${CLAUDE_SKILL_DIR}/scripts/land-stack.sh" prefix origin/<target> "${titles[@]}"`, with `mapfile -t titles < <(for n in <members>; do gh pr view "$n" --json title --jq .title; done)`. Never paste a title into the command line. It prints the highest type among the members, plus `!` if any member is breaking. Add a subject naming what lands. Exit 1 means the repo doesn't use conventional titles; write the title freely.
+   - **Title:** `"${CLAUDE_SKILL_DIR}/scripts/land-stack.sh" prefix origin/<target> <a> <b> …`, given the members' numbers; it reads their titles itself, so never paste a title into the command line. It prints the highest type among the members, plus `!` if any member is breaking. Add a subject naming what lands. Exit 1 means the repo doesn't use conventional titles; write the title freely.
    - **Body:** a short paragraph on what lands, then one `Lands: #<m> @<head sha> <title>` line per member, then every member's `Closes`/`Refs` lines, its upgrade or migration notes and its Open questions, wherever in its body they are written. List each `resolution` and `fix` commit from step 4 as "not in any member's diff".
    - **Labels:** add them through [references/labels.md](references/labels.md)'s guard, by role. Take the union of the members' labels, minus claim, queue, QA sign-off and other pipeline-state labels. The stricter of two QA or risk labels wins (`needs-qa` over `skip-qa`), and keep one changelog-group label, the one matching the title's type.
 7. **Deliver it.** Run Phases 4–7 on the landing PR: one CI run, and QA (Phase 6c) once on the whole set. Comment on each member: "Landing in #<L> with #<others>." The members stay open, because they hold the review record.
 8. **With `--to <level>`:** run [Deliver to a level](#deliver-to-a-level) on the landing PR. The land click is the owner's click for it.
-9. **On every exit**, remove `$WT` and the local `land/<first>` branch.
+9. **On every exit**, switch back to the branch you started on and delete the local `land/<first>` branch.
 
 <a id="after-a-landing-merge"></a>**After a landing merge**, which [Phase 7b](#7b-tracker--close-the-task) runs on every merge path. It is idempotent, so a resumed run repeats it safely:
 1. For each `Lands:` line whose member is still open, check that its head is the `Lands:` head and is contained in the landing PR's merged head (`git merge-base --is-ancestor`). If both hold, close the member with "Landed in #<L> (<merge sha>)." Otherwise leave it open and report `#<m> moved after landing: <sha>`.
@@ -257,7 +258,7 @@ Export `SLUG` as Phase 0 does before step 1; any `gh api` error in this procedur
 
 **Release target** means the default branch, or the base from tiers 2–4 of the PR-base list in Project specifics. **Gather Project specifics first:** this procedure uses the `reviewers` knob and the repo's merge-blocking labels.
 
-**Rebase-and-prove `(<from>, <onto>)`.** Step 4 uses this procedure, run inside `$WT`:
+**Rebase-and-prove `(<from>, <onto>)`.** Step 4 uses this procedure, run inside `<wt>`:
 1. Run `git fetch origin <onto>`, then `git -c rebase.updateRefs=false rebase --onto origin/<onto> <from>` on the detached HEAD. On a conflict, resolve it so the PR keeps doing what it did, then `git add <files> && GIT_EDITOR=true git rebase --continue`, for each conflicted commit. When it can't be resolved without changing the PR's scope or a decision in the ask, run `git rebase --abort`, report `conflict on rebase` and stop.
 2. In one shell invocation:
    ```bash
@@ -275,7 +276,7 @@ Export `SLUG` as Phase 0 does before step 1; any `gh api` error in this procedur
 "${CLAUDE_SKILL_DIR}/scripts/same-change.sh" origin/<baseRefName> <approved> <head>
 ```
 It compares `git patch-id --verbatim` of `git diff <merge-base>..<head>` for each head. Hunks in `*.md` files and under any `docs/` or `.ai/` directory may differ, so a doc-only conflict resolution counts as unchanged. Agent instructions (`AGENTS.md`, `CLAUDE.md`, `SKILL.md`, `.ai/skills/`, `.agents/`) count as code; every other hunk must match exactly. Its `differs:` lines name the files the update touched.
-- Exit 0, `same change`: `<head>` is approved. Use it as `<sha>` from here on (once `$WT` exists, `git checkout --detach <sha>` in it), and keep the `differs:` lines for the report.
+- Exit 0, `same change`: `<head>` is approved. Use it as `<sha>` from here on (once `<wt>` exists, `git checkout --detach <sha>` in it), and keep the `differs:` lines for the report.
 - Exit 1, `changed`: apply the [update](#update-after-approval) test above.
 - Exit 2: `blocked: <its error>`.
 
@@ -297,14 +298,12 @@ It compares `git patch-id --verbatim` of `git diff <merge-base>..<head>` for eac
      - a person (an author whose `__typename` is not `Bot`; GraphQL logins carry no `[bot]` suffix) opened a review thread that is unresolved: `gh api graphql -f query='query{repository(owner:"<o>",name:"<r>"){pullRequest(number:<N>){reviewThreads(first:100){totalCount nodes{isResolved comments(first:1){nodes{author{__typename login}}}}}}}}'`. If `totalCount` is above 100, report `blocked: too many threads to verify`. An unresolved bot thread is not a hard stop; Phase 6b works it in step 5.
    - **A landing PR's members:** for each `Lands:` line, the member must still be open (or closed as landed by this PR), with no hard stop above and its head at the `Lands:` head. Commits added to the landing PR since Land step 4 are judged like any PR's, by step 2. A member's hard stop reports `blocked: <reason> on #<m>`; a moved head reports `changed since approval`, and the members' Next moves offer the land move again. Step 8 repeats this before it merges or enqueues.
    - **Not a feature branch:** `headRefName` is a release target, or a protected branch (`gh api repos/$SLUG/branches/<headRefName> --jq .protected`), or the PR comes from a fork. Report `blocked: head is not a feature branch` and stop.
-2. **Head check.** If `headRefOid` differs from the approved head, apply the approval rule above: the same change carries on, an [update after approval](#update-after-approval) carries on to be re-proven, anything else stops there. Each later return to this step that accepts a head runs `git checkout --detach <sha>` in `$WT` (made as step 3 makes it, if this run had none) and goes on from step 5, so steps 5–7 re-prove it before step 8.
-3. **Setup.** When the current checkout is the PR's branch at `<sha>`, work in it. Otherwise:
+2. **Head check.** If `headRefOid` differs from the approved head, apply the approval rule above: the same change carries on, an [update after approval](#update-after-approval) carries on to be re-proven, anything else stops there. Each later return to this step that accepts a head runs `git checkout --detach <sha>` in `<wt>` (made as step 3 makes it, if this run had none) and goes on from step 5, so steps 5–7 re-prove it before step 8.
+3. **Setup.** When the current checkout is the PR's branch at `<sha>`, work in it. Otherwise run `git fetch origin`, then `mktemp -d` on its own, and use the path it printed, `<wt>`, literally (a shell variable doesn't outlive one command, and the sandbox asks before running one it can't check):
    ```bash
-   git fetch origin
-   WT=$(mktemp -d)
-   git worktree add --detach "$WT" <sha>
+   git worktree add --detach <wt> <sha>
    ```
-   Run every later git command inside `$WT`, and run `git worktree remove --force "$WT"` on every exit. The caller's checkout and the named branch are never touched. In `$WT`, every push the phases make goes to the named ref with a lease, as in rebase-and-prove step 4, and every `gh pr` call names `<N>`. review-loop's `state.json` stays in the caller's checkout's run directory: read it, and point the loop's run directory at it, from there.
+   Run every later git command inside `<wt>`, and run `git worktree remove --force <wt>` on every exit. The caller's checkout and the named branch are never touched. In `<wt>`, every push the phases make goes to the named ref with a lease, as in rebase-and-prove step 4, and every `gh pr` call names `<N>`. review-loop's `state.json` stays in the caller's checkout's run directory: read it, and point the loop's run directory at it, from there.
 4. **Base.**
    - **No `--parent`:** `baseRefName` must be a release target. If an open PR heads it instead, the click waits for that parent to merge, as it waits for CI: report `Now: waiting on #<n> merged`, and `blocked-on-parent-PR #<n>` until it lands. Any other base: `blocked: base is not a release target`, and stop.
    - **`--parent` given:** read the parent with `gh pr view <P> --json state,headRefName,baseRefName,headRefOid,mergeCommit`. Stop with the named report if any check fails:
