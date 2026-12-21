@@ -46,7 +46,7 @@ This skill is repo-agnostic. The concrete commands, reviewer, and merge policy c
   4. what the PR template or CONTRIBUTING says ("Open PRs against `develop`"),
   5. the default branch from the `gh repo view` above.
 
-  Same order `upstream-pr` uses, so the two skills cannot disagree about where a repo's work lands. Ignore a literal `"auto"` at tiers 2–3 — it means "detect", not a branch called `auto`. Phase 0 resolves it once into `BASE_REF`; every later phase reads that variable rather than re-deriving a base of its own, and the report states which tier the value came from whenever it was not the default branch.
+  Same order `upstream-pr` uses, so the two skills cannot disagree about where a repo's work lands. Ignore a literal `"auto"` at tiers 2–3 — it means "detect", not a branch called `auto`. Phase 0 resolves it once into `<BASE_REF>`; every later phase uses that value rather than re-deriving a base of its own, and the report states which tier the value came from whenever it was not the default branch.
 - **Review on the record** — the `## Skill profile` key **`reviewer`** (singular): a PR review bot's **login** (`copilot-pull-request-reviewer` is the usual one), set only by repos that want a bot review attached to the PR. Its presence is what switches Phase 6b on; `--bot-review` / `--no-bot-review` override it for one run. It is not the reviewer that hardens the change — that is Phase 3, and it runs whether or not this key exists.
 - **Human reviewers** — the `## Skill profile` key **`reviewers`** (plural), a distinct knob: the candidates the [review moves](#review-moves) offer, in order, and the one a Deliver click requests when it meets a missing approval the clicker cannot bypass ([Deliver to a level](#deliver-to-a-level), step 8). Unset, candidates are derived from recent merged PRs.
 - <a id="review-bypass"></a>**Review bypass** — `reviewBypassAuthors` in the release target's `.ai/agentic.config.json`: the GitHub logins whose PRs merge without a peer's approval. Missing or empty: nobody's. Read it once per run, before the first review move or merge:
@@ -118,10 +118,10 @@ Proof: review <…>; CI <…>; QA <…>
 - **Moves:** on a [stack member](#land-a-stack-as-one-pr), the land moves first; then any [review moves](#review-moves), then one Deliver move per level above the current one, up to the clicker's cap, lowest first. The first move is the recommended one. The instruction is exact, because a host sends it back verbatim; add `--parent <P> --parent-head <psha>` for a child stacked on an open PR. No "when green" variants: every move waits for green, because waiting is the agent's job.
 - **The clicker's cap.** The clicker is the host's `gh` user:
   ```bash
-  LOGIN=$(gh api user --jq .login)
-  gh api "repos/$SLUG/collaborators/$LOGIN/permission" --jq .permission   # admin | maintain | write | triage | read
+  gh api user --jq .login
+  gh api repos/<SLUG>/collaborators/<login>/permission --jq .permission   # admin | maintain | write | triage | read
   ```
-  `read` or `triage` gets no moves; say why. `write` and `maintain` get every level; on a `REVIEW_REQUIRED` PR they also get review moves, and their Deliver click waits for the approval (step 8). `admin` gets every level, and their click merges past a missing approval (step 8), except through a merge queue. Where Mergify [queues the PR unapproved](references/merge-queue.md#unapproved), or its author [needs no review](#review-bypass), no clicker gets review moves and any click enqueues it, or merges it as step 8 says, without one ([review bypass](#review-bypass) names the one case with no move). A dispatched level whose environment has required reviewers that don't include the clicker (`gh api repos/$SLUG/environments/<env> --jq .protection_rules`) caps the moves below it.
+  `read` or `triage` gets no moves; say why. `write` and `maintain` get every level; on a `REVIEW_REQUIRED` PR they also get review moves, and their Deliver click waits for the approval (step 8). `admin` gets every level, and their click merges past a missing approval (step 8), except through a merge queue. Where Mergify [queues the PR unapproved](references/merge-queue.md#unapproved), or its author [needs no review](#review-bypass), no clicker gets review moves and any click enqueues it, or merges it as step 8 says, without one ([review bypass](#review-bypass) names the one case with no move). A dispatched level whose environment has required reviewers that don't include the clicker (`gh api repos/<SLUG>/environments/<env> --jq .protection_rules`) caps the moves below it.
 - <a id="review-moves"></a>**Review moves.** The owner picks who reviews; deliver never picks a person silently. Read `gh pr view <N> --json reviewDecision,reviewRequests,author`. List review moves when all five hold: `reviewDecision` is `REVIEW_REQUIRED`, `reviewRequests` is empty, Mergify does not [queue it unapproved](references/merge-queue.md#unapproved), its author is not in [`reviewBypassAuthors`](#review-bypass), and the clicker cannot merge past the missing approval (`viewerCanMergeAsAdmin` is false, or a merge queue runs). Give one `Request review from <login>` move per [review candidate](#review-candidates).
   <a id="review-candidates"></a>**Review candidates** are this one list, used by the review moves and by step 8 alike. Take the `reviewers` knob in its order; when it is unset, take who reviewed the most of the last 20 merged PRs, each reviewer counted once per PR. From either source drop the PR author (requesting them returns `422`), the clicker (useless as their own reviewer), the `reviewer` bot and any other bot, and anyone without write access (their approval does not satisfy the branch rule). Keep the first three:
   ```bash
@@ -131,7 +131,7 @@ Proof: review <…>; CI <…>; QA <…>
     --jq '[.[] | [.reviews[].author.login] | unique[]] | group_by(.) | sort_by(-length) | map(.[0]) | .[]'
   fi | while read -r c; do
     case "$c" in "$AUTHOR"|"$LOGIN"|"$REVIEWER"|*'[bot]'|copilot-*) continue ;; esac
-    case "$(gh api "repos/$SLUG/collaborators/$c/permission" --jq .permission 2>/dev/null)" in
+    case "$(gh api "repos/<SLUG>/collaborators/$c/permission" --jq .permission 2>/dev/null)" in
       admin|maintain|write) echo "$c" ;;
     esac
   done | head -n 3
@@ -197,7 +197,7 @@ Independent PRs on the release target get no land move: a merge queue already ba
    [Disarm](#disarm) a reused landing PR before any push, whatever `--to` says.
 
    With neither, build a new one in step 3. A combined preview's fix commits are then cherry-picked onto it after the build, and its merge commits are the reference for the same conflicts. When the release target has moved since, three-way merge a resolution in (`git merge-file`) rather than copying it.
-3. **Build** in this checkout, not a new worktree: Claude Code's sandbox refuses writes to a linked worktree's git folder. Note the branch you are on, and stop with `blocked: uncommitted changes` if `git status --porcelain` prints anything. Then:
+3. **Build** in this checkout, not a new worktree: Claude Code's sandbox refuses writes to a linked worktree's git folder. Note the branch you are on, and stop with `blocked: uncommitted changes` if `git status --porcelain --untracked-files=no` prints anything. Then:
    ```bash
    git fetch origin <target> pull/<a>/head pull/<b>/head …
    git switch --no-track -C land/<first> <existing landing head, else origin/<target>>
@@ -237,7 +237,7 @@ The owner approves a change, not a commit. **The approved head** is the head the
 
 <a id="update-after-approval"></a>A later head is also approved when it is an **update after approval**: the commits since `<sha>` bring in the PR's base (a merge of it, a rebase onto it, a merged parent, with any conflict it caused resolved) or fix what review, CI or QA found, and the PR still does what it did. Judge that from same-change's `differs:` lines and their hunks: each must adapt this PR's change to what the base brought, or fix a finding or failure on record (review-loop's ledger, a PR thread, a failed check, local or CI, a QA step); a hunk with no such record is not a fix. It is not an update when the PR's own scope changed, or when it touches a decision recorded in the approving ask (as the instruction quotes it) or in the PR body's Open questions. There is no size limit: the owner chose re-proof over a re-ask. An update is approved once re-proven:
 - **[Disarm](#disarm) first**, as soon as a head is taken for an update, pushed or not, before any re-proof.
-- **A base update is re-proven before it is pushed.** Run Phases 2–3 on it with the base it lands on as `BASE_REF`, then Phase 4's confidentiality re-scan. Unless the checks pass and Phase 7's review condition holds on HEAD with no blocker or major open, report `blocked: <condition>` with nothing pushed or retargeted. A fix the re-proof makes is part of the update, judged the same way.
+- **A base update is re-proven before it is pushed.** Run Phases 2–3 on it with the base it lands on as `<BASE_REF>`, then Phase 4's confidentiality re-scan. Unless the checks pass and Phase 7's review condition holds on HEAD with no blocker or major open, report `blocked: <condition>` with nothing pushed or retargeted. A fix the re-proof makes is part of the update, judged the same way.
 - **A fix** is pushed as the phase that made it says, once the queue is disarmed; step 2 then takes its head, and step 5 re-proves it there.
 - **Push** with `git push --force-with-lease=refs/heads/<headRefName>:<sha> origin HEAD:refs/heads/<headRefName>`, `<sha>` being the head the remote has (on the rebase path, rebase-and-prove steps 3–4 do it). A rejected lease means step 2 on the new head; any other failure, `blocked: push failed: <git message>`. Only after the push, use `HEAD` as `<sha>`.
 - **Already on the remote** (a queue's or a person's update): it becomes `<sha>` once disarmed; step 3 (on a later return, step 2) checks it out and step 5 re-proves it, pushing only its fixes.
@@ -254,11 +254,11 @@ Anything else is `changed since approval`. Report it, naming what changed. An up
 
 Only step 8 enqueues or merges again, so only once steps 5–7 have re-proven the head: a converged review, CI green, QA where it gates.
 
-Export `SLUG` as Phase 0 does before step 1; any `gh api` error in this procedure means `blocked: <error>`.
+Resolve `<SLUG>` as Phase 0 does before step 1; any `gh api` error in this procedure means `blocked: <error>`.
 
 **Release target** means the default branch, or the base from tiers 2–4 of the PR-base list in Project specifics. **Gather Project specifics first:** this procedure uses the `reviewers` knob and the repo's merge-blocking labels.
 
-**Rebase-and-prove `(<from>, <onto>)`.** Step 4 uses this procedure, run inside `<wt>`:
+**Rebase-and-prove `(<from>, <onto>)`.** Step 4 uses this procedure, run in step 3's working copy detached at `<sha>` (`git switch --detach <sha>` first if it is on the PR's branch):
 1. Run `git fetch origin <onto>`, then `git -c rebase.updateRefs=false rebase --onto origin/<onto> <from>` on the detached HEAD. On a conflict, resolve it so the PR keeps doing what it did, then `git add <files> && GIT_EDITOR=true git rebase --continue`, for each conflicted commit. When it can't be resolved without changing the PR's scope or a decision in the ask, run `git rebase --abort`, report `conflict on rebase` and stop.
 2. In one shell invocation:
    ```bash
@@ -276,7 +276,7 @@ Export `SLUG` as Phase 0 does before step 1; any `gh api` error in this procedur
 "${CLAUDE_SKILL_DIR}/scripts/same-change.sh" origin/<baseRefName> <approved> <head>
 ```
 It compares `git patch-id --verbatim` of `git diff <merge-base>..<head>` for each head. Hunks in `*.md` files and under any `docs/` or `.ai/` directory may differ, so a doc-only conflict resolution counts as unchanged. Agent instructions (`AGENTS.md`, `CLAUDE.md`, `SKILL.md`, `.ai/skills/`, `.agents/`) count as code; every other hunk must match exactly. Its `differs:` lines name the files the update touched.
-- Exit 0, `same change`: `<head>` is approved. Use it as `<sha>` from here on (once `<wt>` exists, `git checkout --detach <sha>` in it), and keep the `differs:` lines for the report.
+- Exit 0, `same change`: `<head>` is approved. Use it as `<sha>` from here on (once step 3 has set up the working copy, `git switch --detach <sha>` in it), and keep the `differs:` lines for the report.
 - Exit 1, `changed`: apply the [update](#update-after-approval) test above.
 - Exit 2: `blocked: <its error>`.
 
@@ -297,13 +297,14 @@ It compares `git patch-id --verbatim` of `git diff <merge-base>..<head>` for eac
      - a latest review by anyone but the clicker is `CHANGES_REQUESTED`;
      - a person (an author whose `__typename` is not `Bot`; GraphQL logins carry no `[bot]` suffix) opened a review thread that is unresolved: `gh api graphql -f query='query{repository(owner:"<o>",name:"<r>"){pullRequest(number:<N>){reviewThreads(first:100){totalCount nodes{isResolved comments(first:1){nodes{author{__typename login}}}}}}}}'`. If `totalCount` is above 100, report `blocked: too many threads to verify`. An unresolved bot thread is not a hard stop; Phase 6b works it in step 5.
    - **A landing PR's members:** for each `Lands:` line, the member must still be open (or closed as landed by this PR), with no hard stop above and its head at the `Lands:` head. Commits added to the landing PR since Land step 4 are judged like any PR's, by step 2. A member's hard stop reports `blocked: <reason> on #<m>`; a moved head reports `changed since approval`, and the members' Next moves offer the land move again. Step 8 repeats this before it merges or enqueues.
-   - **Not a feature branch:** `headRefName` is a release target, or a protected branch (`gh api repos/$SLUG/branches/<headRefName> --jq .protected`), or the PR comes from a fork. Report `blocked: head is not a feature branch` and stop.
-2. **Head check.** If `headRefOid` differs from the approved head, apply the approval rule above: the same change carries on, an [update after approval](#update-after-approval) carries on to be re-proven, anything else stops there. Each later return to this step that accepts a head runs `git checkout --detach <sha>` in `<wt>` (made as step 3 makes it, if this run had none) and goes on from step 5, so steps 5–7 re-prove it before step 8.
-3. **Setup.** When the current checkout is the PR's branch at `<sha>`, work in it. Otherwise run `git fetch origin`, then `mktemp -d` on its own, and use the path it printed, `<wt>`, literally (a shell variable doesn't outlive one command, and the sandbox asks before running one it can't check):
+   - **Not a feature branch:** `headRefName` is a release target, or a protected branch (`gh api repos/<SLUG>/branches/<headRefName> --jq .protected`), or the PR comes from a fork. Report `blocked: head is not a feature branch` and stop.
+2. **Head check.** If `headRefOid` differs from the approved head, apply the approval rule above: the same change carries on, an [update after approval](#update-after-approval) carries on to be re-proven, anything else stops there. Each later return to this step that accepts a head runs `git switch --detach <sha>` in the working copy (set up as step 3 does, if this run had none) and goes on from step 5, so steps 5–7 re-prove it before step 8.
+3. **Setup.** When the current checkout is the PR's branch at `<sha>`, work in it. Otherwise work in this checkout too, detached at the PR's head, not in a new worktree: Claude Code's sandbox refuses writes to a linked worktree's git folder (`git worktree add` fails with `could not create directory of '.git/worktrees/…': Operation not permitted`). Note the branch you are on (`git branch --show-current`; empty means a detached HEAD, so note `git rev-parse HEAD`), and stop with `blocked: uncommitted changes` if `git status --porcelain --untracked-files=no` prints anything. Then:
    ```bash
-   git worktree add --detach <wt> <sha>
+   git fetch origin
+   git switch --detach <sha>
    ```
-   Run every later git command inside `<wt>`, and run `git worktree remove --force <wt>` on every exit. The caller's checkout and the named branch are never touched. In `<wt>`, every push the phases make goes to the named ref with a lease, as in rebase-and-prove step 4, and every `gh pr` call names `<N>`. review-loop's `state.json` stays in the caller's checkout's run directory: read it, and point the loop's run directory at it, from there.
+   Run every later git command in this working copy, and on every exit switch back to what you noted (`git switch <branch>`, or `git switch --detach <noted sha>`). Detached, the named branch is never touched: every push the phases make goes to the named ref with a lease, as in rebase-and-prove step 4, and every `gh pr` call names `<N>`. review-loop's `state.json` stays where it was, in this checkout's run directory.
 4. **Base.**
    - **No `--parent`:** `baseRefName` must be a release target. If an open PR heads it instead, the click waits for that parent to merge, as it waits for CI: report `Now: waiting on #<n> merged`, and `blocked-on-parent-PR #<n>` until it lands. Any other base: `blocked: base is not a release target`, and stop.
    - **`--parent` given:** read the parent with `gh pr view <P> --json state,headRefName,baseRefName,headRefOid,mergeCommit`. Stop with the named report if any check fails:
@@ -324,7 +325,7 @@ It compares `git patch-id --verbatim` of `git diff <merge-base>..<head>` for eac
    - Re-read the PR and repeat step 1's checks, since a label or review can arrive during the CI wait. Then read `mergeStateStatus`, waiting up to 5 minutes while it is `UNKNOWN`:
      - a different head: step 2 on it;
      - `CLEAN` or `HAS_HOOKS`: merge;
-     - `BLOCKED` with `reviewDecision: REVIEW_REQUIRED`, and the clicker can merge as an admin (`gh api graphql -f query='query{repository(owner:"<o>",name:"<r>"){pullRequest(number:<N>){viewerCanMergeAsAdmin}}}'`): first list the base's required checks, from classic protection (`gh api repos/$SLUG/branches/<baseRefName>/protection/required_status_checks`, where a 404 means none) and from rulesets (`gh api repos/$SLUG/rules/branches/<baseRefName>`). Each must have succeeded on `<sha>`. A required check that never ran, or ran late, is not a pass. Only then merge with `--admin`; otherwise report `blocked: branch protection`;
+     - `BLOCKED` with `reviewDecision: REVIEW_REQUIRED`, and the clicker can merge as an admin (`gh api graphql -f query='query{repository(owner:"<o>",name:"<r>"){pullRequest(number:<N>){viewerCanMergeAsAdmin}}}'`): first list the base's required checks, from classic protection (`gh api repos/<SLUG>/branches/<baseRefName>/protection/required_status_checks`, where a 404 means none) and from rulesets (`gh api repos/<SLUG>/rules/branches/<baseRefName>`). Each must have succeeded on `<sha>`. A required check that never ran, or ran late, is not a pass. Only then merge with `--admin`; otherwise report `blocked: branch protection`;
      - `BLOCKED` with `reviewDecision: REVIEW_REQUIRED`, the clicker cannot, and a review is already requested (`reviewRequests` is not empty, for example from a review move): request no one else, since `review-loop` would derive its own candidate and page a second person. Report `awaiting-review`, with `Now: waiting on <login>'s review`; once it is approved, run this procedure again, since the click still stands;
      - `BLOCKED` with `reviewDecision: REVIEW_REQUIRED`, the clicker cannot, no review is requested, and the author is in [`reviewBypassAuthors`](#review-bypass): request no one and don't ask for an approval; report `blocked: branch protection wants an approval reviewBypassAuthors waives; it needs a merge queue or an admin's click`;
      - `BLOCKED` with `reviewDecision: REVIEW_REQUIRED`, the clicker cannot, no review is requested, and the author is not in it: request the first [review candidate](#review-candidates) with `gh pr edit <N> --add-reviewer <login>`, and report `awaiting-review`, with `Now: waiting on <login>'s review`; once it is approved, run this procedure again, since the click still stands. With no candidate, report `blocked: no reviewer candidate` and ask the owner to name one. Apart from a review move's click, this is the only place this skill requests a person;
@@ -342,7 +343,7 @@ It compares `git patch-id --verbatim` of `git diff <merge-base>..<head>` for eac
    - **A dispatched level:** `gh workflow run <file> --ref <release target> -f <input>=<merge>`, find the run that dispatch started (`gh run list --workflow <file> --event workflow_dispatch --limit 5 --json databaseId,createdAt`), and wait for it.
 
    A failed run is `blocked: <level> failed: <run url>`; never re-run a deploy on your own. After each level, refresh the [Next moves](#next-moves). When `<level>` is reached (for `merged`, as soon as step 8 shows `MERGED`), go to step 10: a successful delivery ends with the block too.
-10. **Report** one of:
+10. **Report.** Switch back to what step 3 noted, if it switched, then report one of:
     - `delivered to <level>`
     - `changed since approval`
     - `blocked-on-parent-PR #<n>`
@@ -372,45 +373,27 @@ It compares `git patch-id --verbatim` of `git diff <merge-base>..<head>` for eac
 
 ### 0. Anchor
 
-Before doing anything, record where the run starts:
+Before doing anything, record where the run starts. Run each command on its own:
 
 ```bash
 mkdir -p .context/deliver
 git rev-parse --abbrev-ref HEAD > .context/deliver/branch
-export SLUG=$(gh repo view --json nameWithOwner --jq .nameWithOwner)   # Phases 6 and 6b interpolate this
+gh repo view --json nameWithOwner,defaultBranchRef --jq .nameWithOwner,.defaultBranchRef.name
 ```
 
-Resolve the review budget here too, and **stop rather than clamp** on a value outside 0–10 — silently reviewing three times when someone asked for thirty is worse than refusing:
+The last prints the repo's `<owner>/<repo>` and its default branch. **Phase 0 resolves three values, `<SLUG>`, `<BASE_REF>` and `<REVIEW_ROUNDS>`: write each one literally into every command that needs it** (`<o>`/`<r>` in GraphQL are `<SLUG>`'s two halves). Never carry them in a shell variable. Claude Code's sandbox refuses `export SLUG=$(…)` ("'export' operand 'SLUG=$(…)' is runtime-determined") and asks before any `export` at all, and a variable set in one shell call is gone in the next anyway. The downstream `gh api` calls are merge-gating reads: an empty slug turns `repos/<SLUG>/…` into `repos//…`, a 404, and the run can neither tell a skipped check from a failed one nor find a single review comment, while looking like it asked.
 
-```bash
-export REVIEW_ROUNDS="${ARG_REVIEW_ROUNDS:-3}"
-case "$REVIEW_ROUNDS" in
-  ''|*[!0-9]*) echo "--review-rounds must be an integer 0-10"; exit 1 ;;
-esac
-[ "$REVIEW_ROUNDS" -le 10 ] || { echo "--review-rounds must be 0-10"; exit 1; }
-echo "$REVIEW_ROUNDS" > .context/deliver/review-rounds
-```
+`<REVIEW_ROUNDS>` is `--review-rounds`, else 3. **Stop rather than clamp** on anything but an integer 0–10: silently reviewing three times when someone asked for thirty is worse than refusing. Record it with `echo <REVIEW_ROUNDS> > .context/deliver/review-rounds`.
 
-`SLUG` is exported here because the `gh api` calls downstream are merge-gating reads: an unset variable interpolates to `""`, `repos//…` 404s, and the run can neither tell a skipped check from a failed one nor find a single review comment — while looking like it asked.
-
-Resolve the PR base once, here, and export it — Phases 1, 2b and 5 all read it, and a base re-derived per phase is how a run ends up checking one range and publishing another:
-
-```bash
-DEFAULT=$(gh repo view --json defaultBranchRef --jq .defaultBranchRef.name)
-CONFIG_BASE=$(jq -r '.baseBranch // empty' .ai/agentic.config.json 2>/dev/null | grep -v '^auto$')
-# --base → agent config → profile → PR template/CONTRIBUTING (read, not scripted) → default
-export BASE_REF="${ARG_BASE:-${CONFIG_BASE:-${PROFILE_BASE_BRANCH:-$DEFAULT}}}"
-git rev-parse --verify "$BASE_REF" >/dev/null || git fetch origin "$BASE_REF"
-echo "$BASE_REF" > .context/deliver/base
-```
+Resolve the PR base, `<BASE_REF>`, once, here: Phases 1, 2b and 5 all read it, and a base re-derived per phase is how a run ends up checking one range and publishing another. Take the first tier of **PR base** in Project specifics that is set; read the agent config with `jq -r '.baseBranch // empty' .ai/agentic.config.json`. Then run `git rev-parse --verify <BASE_REF>`, and `git fetch origin <BASE_REF>` if it fails, and record it with `echo <BASE_REF> > .context/deliver/base`.
 
 **A `--base` that doesn't resolve is a stop, not a fallback.** Silently dropping back to the default branch would open a PR whose diff replays its parent's commits — reviewable-looking and wrong. If the branch exists on neither the local repo nor the remote, say so and stop.
 
-Refuse to run on the default branch, and refuse when `BASE_REF` is the branch you're on — a PR cannot target itself. Under `--pr`, the branch is the PR's head in [Deliver to a level](#deliver-to-a-level)'s working copy, not the caller's checkout. If the working tree has uncommitted changes, surface them and ask the user before continuing — don't silently `git add -A`.
+Refuse to run on the default branch, and refuse when `<BASE_REF>` is the branch you're on — a PR cannot target itself. Under `--pr`, the branch is the PR's head that [Deliver to a level](#deliver-to-a-level) step 3 checked out, not the branch the caller was on. If the working tree has uncommitted changes, surface them and ask the user before continuing — don't silently `git add -A`.
 
 ### 1. Scope detection
 
-Look at `git diff "$BASE_REF"...HEAD --name-only` and bucket the touched files by package/workspace (top-level dir, monorepo workspace, or whatever the repo's structure is). Only run the checks for packages that actually changed — don't run one package's tooling for a branch that didn't touch it.
+Look at `git diff <BASE_REF>...HEAD --name-only` and bucket the touched files by package/workspace (top-level dir, monorepo workspace, or whatever the repo's structure is). Only run the checks for packages that actually changed — don't run one package's tooling for a branch that didn't touch it.
 
 On a stacked run that range is deliberately narrow: the parent's files were already checked on the parent's PR. Don't widen it back to the default branch to be safe — that re-runs the parent's whole check surface on every child in the stack, which is the cost stacking exists to avoid.
 
@@ -460,8 +443,8 @@ Scan the diff, the commit messages, and the PR body before they are published:
 
 ```bash
 TERMS='acme|acmecorp|acme_|ACME-'                                  # from what the branch drew on
-git diff "$BASE_REF"...HEAD | grep -inE "$TERMS"
-git log "$BASE_REF"..HEAD --format='%B' | grep -inE "$TERMS"
+git diff <BASE_REF>...HEAD | grep -inE "$TERMS"
+git log <BASE_REF>..HEAD --format='%B' | grep -inE "$TERMS"
 ```
 
 Grep is the floor — also read the prose the branch adds (specs, READMEs, comments). On a hit before pushing: rewrite (amend/rebase is fine, nothing is published yet). On a hit in something already pushed or public: **stop and tell the user** — never force-push to hide it, and never decide alone whether to rewrite published history.
@@ -472,24 +455,24 @@ The same gate applies to anything Phase 6b posts — see that phase.
 
 **This is the review.** Not a warm-up for one: the findings that cost the most rounds live in what the hunks touch — the consumer of a changed function, the environment a config key lands in, the script whose output another script parses — and all of that is readable locally, now, for the price of some tokens instead of a ten-minute wait and a CI run per lap.
 
-**First, the skip gates.** When a review already covers this patch-id ([Proof](#proof)), don't run another: say which proof you reused. If Phase 0 resolved `REVIEW_ROUNDS` to `0`, **do not invoke `review-loop` at all** — go straight to Phase 4; the run stops at `ready` with no review proof. Never pass `--max-rounds 0`: that skill runs at least one round per invocation by design, so `0` there means "review once, then immediately exceed the cap", which reports `budget-exhausted` and lands the run on `blocked` — the opposite of what was asked for, after doing the work that was meant to be skipped.
+**First, the skip gates.** When a review already covers this patch-id ([Proof](#proof)), don't run another: say which proof you reused. If Phase 0 resolved `<REVIEW_ROUNDS>` to `0`, **do not invoke `review-loop` at all** — go straight to Phase 4; the run stops at `ready` with no review proof. Never pass `--max-rounds 0`: that skill runs at least one round per invocation by design, so `0` there means "review once, then immediately exceed the cap", which reports `budget-exhausted` and lands the run on `blocked` — the opposite of what was asked for, after doing the work that was meant to be skipped.
 
 Leaving no proof behind is the whole reason `0` is allowed. It lets someone who has already reviewed the work skip a redundant pass without also handing them a way to merge code no reviewer read: a later Deliver click finds no review proof and runs the review first. Everything else still runs: the checks, the confidentiality gate, the PR, the CI loop.
 
 Otherwise invoke the **review-loop** skill, passing the base and the budget Phase 0 resolved:
 
 ```
-review-loop --source local --base "$BASE_REF" --quiet-rounds 1 --max-rounds "$REVIEW_ROUNDS" --gate scoped
+review-loop --source local --base <BASE_REF> --quiet-rounds 1 --max-rounds <REVIEW_ROUNDS> --gate scoped
 ```
 
 `--base` is not optional. Phase 0 promised nothing downstream re-derives a base; that skill resolves its own from repo config when nobody passes one, and on a `--base` run it would then review the parent's entire diff instead of this branch's increment — burning the whole budget on code the parent's own PR already reviewed.
 
-**If `review-loop` is not installed** — this repo supports symlinking a single skill — don't skip the review and don't improvise a rubric. Run one round of it inline: a fresh reviewer subagent (the host's strongest model; in Claude Code: `model: "opus"`) on `git diff "$BASE_REF"...HEAD`, told nothing of the branch's intent, asked for whole files and callers and a severity, a concrete failure scenario and a fix per finding; verify each finding before acting on it; fix what holds; hand up the judgement calls and anything outside the diff. There will be no `state.json`, so **Phase 7's review conditions read differently on this path, and you must say which path you took.** The fallback satisfies it when its single round left nothing actionable open *and* the HEAD its reviewer read is still HEAD — the same question the field answers, asked by hand. It is one round, so it can never be `converged`; don't write that word, and don't invent a `state.json` to hold it. Report it as *inline fallback, one round* in Phase 8, so a reader can tell a looped review from a single pass.
+**If `review-loop` is not installed** — this repo supports symlinking a single skill — don't skip the review and don't improvise a rubric. Run one round of it inline: a fresh reviewer subagent (the host's strongest model; in Claude Code: `model: "opus"`) on `git diff <BASE_REF>...HEAD`, told nothing of the branch's intent, asked for whole files and callers and a severity, a concrete failure scenario and a fix per finding; verify each finding before acting on it; fix what holds; hand up the judgement calls and anything outside the diff. There will be no `state.json`, so **Phase 7's review conditions read differently on this path, and you must say which path you took.** The fallback satisfies it when its single round left nothing actionable open *and* the HEAD its reviewer read is still HEAD — the same question the field answers, asked by hand. It is one round, so it can never be `converged`; don't write that word, and don't invent a `state.json` to hold it. Report it as *inline fallback, one round* in Phase 8, so a reader can tell a looped review from a single pass.
 
 Those arguments are deliberate and differ from that skill's standalone defaults:
 
 - **`--quiet-rounds 1`** — one round raising nothing blocking is enough here, because this is a front-load rather than a hardening run and the change still has CI and a human ahead of it. The minors and nits it lists travel in the PR body for the reviewer to pick up; spending fix-rounds on them is how a scoped change acquires defects it did not have. Pass `--quiet-rounds 2` when the branch warrants it (a migration, an auth path, a public contract); it adds a second single-reviewer follow-up round and is worth it there.
-- **`--max-rounds "$REVIEW_ROUNDS"`** — default 3; past three, the answer is a human, not another lap. That skill caps a prose-only diff at 2 regardless. `--review-rounds N` overrides exactly this number and nothing else. The quiet-round threshold and the gate stay put, because they define what "reviewed" *means* rather than how long to keep at it.
+- **`--max-rounds <REVIEW_ROUNDS>`** — default 3; past three, the answer is a human, not another lap. That skill caps a prose-only diff at 2 regardless. `--review-rounds N` overrides exactly this number and nothing else. The quiet-round threshold and the gate stay put, because they define what "reviewed" *means* rather than how long to keep at it.
 - **`--gate scoped`** — the checks from Phase 2, for the packages this diff touches. Not the repo's full gate: a full suite pre-push is slower than the CI it exists to front-load (hard rule 3), and CI owns the full one.
 
 **The reviewer prompts are that skill's, verbatim — do not improvise the emphasis lanes.** In particular never ask a reviewer what *else* in the repo states a fact this diff corrects, or whether the change is "complete" repo-wide. That question always returns something, none of it caused by this branch, and acting on it is how a scoped PR turns into a tour of the repository. Pre-existing drift is a follow-up; the loop's hard rule 6 hands it up, but only if the prompt didn't solicit it.
@@ -511,8 +494,8 @@ Both artifacts matter: `state.json` (the machine-readable result) and `report.md
 **Re-run the Phase 2b scan first, if that gate fired.** It ran before Phase 3, and Phase 3 has since committed up to three rounds of code it wrote itself — a comment explaining where a pattern came from, a fixture named after a client system. Nothing is published yet, so a rewrite here is still free; after the push it is the one failure hard rule 6 says a later commit can't undo.
 
 ```bash
-git diff "$BASE_REF"...HEAD | grep -inE "$TERMS"
-git log "$BASE_REF"..HEAD --format='%B' | grep -inE "$TERMS"
+git diff <BASE_REF>...HEAD | grep -inE "$TERMS"
+git log <BASE_REF>..HEAD --format='%B' | grep -inE "$TERMS"
 ```
 
 Then run Phase 2 again if Phase 3 committed anything, as its later-push rule says.
@@ -531,7 +514,7 @@ If the branch isn't pushed yet, push with `-u`. If it is, just push; when the PR
 gh pr view --json number,url,reviewDecision,reviews,headRefOid 2>/dev/null
 ```
 
-- No PR → `gh pr create --base "$BASE_REF"`. Title in Conventional Commits style stating the plain-language outcome. Write the body in the [house format](../pr-polish/references/pr-description.md), after the context/task line: a short paragraph with no headings for a small PR; otherwise general-to-specific sections (🎯 problem → 🔧 fix → 📦 how it's used → 🧭 impact → 🧩 how the pieces fit → 🔍 details → ✅ testing → ⚠️ worth knowing), dropping empty ones, whose heading words state this PR's actual problem, fix or impact, never `### 🎯 The problem`. Write 📦 whenever the PR changes what a person does or how a caller calls the code: a named, fictional person's numbered steps, each pointing at the diff (UI), or the scenario plus the caller's code (API). Write 🧩 whenever the PR adds a flow or changes how parts work together, even inside one module: one `flowchart TD` Mermaid diagram per changed level, with labelled arrows. ✅ testing gives results and what wasn't verified, not a run log. A repo's own template or documented format wins. If Phase 1b ran, the preview-data section carries its list.
+- No PR → `gh pr create --base <BASE_REF>`. Title in Conventional Commits style stating the plain-language outcome. Write the body in the [house format](../pr-polish/references/pr-description.md), after the context/task line: a short paragraph with no headings for a small PR; otherwise general-to-specific sections (🎯 problem → 🔧 fix → 📦 how it's used → 🧭 impact → 🧩 how the pieces fit → 🔍 details → ✅ testing → ⚠️ worth knowing), dropping empty ones, whose heading words state this PR's actual problem, fix or impact, never `### 🎯 The problem`. Write 📦 whenever the PR changes what a person does or how a caller calls the code: a named, fictional person's numbered steps, each pointing at the diff (UI), or the scenario plus the caller's code (API). Write 🧩 whenever the PR adds a flow or changes how parts work together, even inside one module: one `flowchart TD` Mermaid diagram per changed level, with labelled arrows. ✅ testing gives results and what wasn't verified, not a run log. A repo's own template or documented format wins. If Phase 1b ran, the preview-data section carries its list.
 - PR exists → the push updated the code, but check the title/description still tell the truth: if the work drifted since they were written (rebase, review rework, scope change, a referenced PR merged), run the **pr-polish** skill — a stale description misleads whoever reads it next.
 
 **The body carries the review evidence.** Moving the review off the PR removes the only public record that one happened, and a human arriving at this PR has no way to tell a reviewed branch from an unreviewed one. Under **✅ Testing**, state it plainly (a small PR without headings says it in a sentence or two): the rubric the loop used, how many rounds it ran, how many findings it fixed and refuted, and what gate passed. Then, under **⚠️ Worth knowing**, an **Open questions** list — one line per `handed up` entry in `open[]`, naming the decision rather than describing a problem. Key it on those specifically: `open[]` also carries deliberately-`left` nits and, after a `--no-fix` run, `proposed` ones, so a section triggered by "non-empty" would open with a heading and nothing under it. Put the rest under ⚠️ as follow-ups — including every `out-of-diff` finding, which belongs there and never under Open questions: it is not a decision about this change, and listing it as one invites the next reader to ask why the PR didn't fix it.
@@ -544,7 +527,7 @@ Everything in that section is published text and passes the Phase 2b gate first:
 
 Save the PR number to `.context/deliver/pr-number`.
 
-**An existing PR's base is not yours to change.** If its `baseRefName` differs from `BASE_REF` — a stack re-run after the parent landed and the forge retargeted the child, or a `--base` that disagrees with what is on record — report the mismatch and continue against the base the PR already has. Retargeting silently changes what every approval and every review comment on that PR applied to; only a human may decide that. (Deliver to a level's rebase-and-prove and the retarget [after a landing merge](#after-a-landing-merge) are the exceptions: the owner's approval covers them.)
+**An existing PR's base is not yours to change.** If its `baseRefName` differs from `<BASE_REF>` — a stack re-run after the parent landed and the forge retargeted the child, or a `--base` that disagrees with what is on record — report the mismatch and continue against the base the PR already has. Retargeting silently changes what every approval and every review comment on that PR applied to; only a human may decide that. (Deliver to a level's rebase-and-prove and the retarget [after a landing merge](#after-a-landing-merge) are the exceptions: the owner's approval covers them.)
 
 ### 5b. Tracker — the work is now up for review
 
@@ -566,7 +549,7 @@ Wait for CI as **Waiting on CI** (below Phase 8) says. Its result reads like `gh
 
 ```bash
 gh api --paginate \
-  "repos/$SLUG/commits/$(gh pr view <N> --json headRefOid --jq .headRefOid)/check-runs?per_page=100" \
+  "repos/<SLUG>/commits/<head sha>/check-runs?per_page=100" \
   --jq '.check_runs[] | "\(.name)\t\(.status)\t\(.conclusion)"'
 ```
 
@@ -602,7 +585,7 @@ Phase 3 hardened the change. This phase is about the PR's own review surface —
 
 ```bash
 gh pr view <N> --json reviews --jq '.reviews[] | "\(.author.login)\t\(.state)\t\(.commit.oid)"'
-gh api "repos/$SLUG/pulls/<N>/comments" --paginate
+gh api "repos/<SLUG>/pulls/<N>/comments" --paginate
 ```
 
 **Read the review body as well as the inline comments.** A bot review folds findings into a `<details>` "Suppressed comments" block, and a body reading "Comments generated: 0" routinely sits above three to five of them — so the two API calls above are not the whole round. This matters most on exactly the path that skips the rest of this phase: plenty of repos have a bot reviewing automatically on open, with no request from anyone, so a `deliver` run that never sets `reviewer` still finds a review waiting here. Reading only the inline comments calls such a review clean and merges over it.
@@ -618,12 +601,12 @@ Someone who took the time to comment gets an answer, and an unresolved actionabl
 **Conditionally: put a bot's review on the record.** Run this when the `## Skill profile` sets **`reviewer`**, or when the run carries `--bot-review`. Skip it when the profile sets nothing, or the run carries `--no-bot-review`. Skipping is the common case and is not a gap: Phase 3's review is recorded in the PR body, and Phase 7 requires it to have covered HEAD.
 
 ```
-review-loop --source bot --pr <N> --base "$BASE_REF" --gate scoped
+review-loop --source bot --pr <N> --base <BASE_REF> --gate scoped
 ```
 
 `--gate scoped` for hard rule 3's reason — that skill's default is the repo's *whole* check set, which is the full suite CI is already running on this PR.
 
-**If Phase 5 reported a base mismatch, pass the PR's own `baseRefName` here instead of `BASE_REF`.** Phase 5 continues against the base the PR already has; a review diffed against a different ref would reply to threads on a diff nobody is looking at — and after a stack's parent lands, `BASE_REF` may name a branch the forge has deleted.
+**If Phase 5 reported a base mismatch, pass the PR's own `baseRefName` here instead of `<BASE_REF>`.** Phase 5 continues against the base the PR already has; a review diffed against a different ref would reply to threads on a diff nobody is looking at — and after a stack's parent lands, `<BASE_REF>` may name a branch the forge has deleted.
 
 It requests the bot, polls for a review of *this* HEAD, reads the inline comments **and** the ones the review body folds away, verifies each finding before spending a code change, fixes, replies, resolves, and caps itself at 3 rounds (5 while blocking findings keep arriving). Those fixes are pushes: under a Deliver click, [disarm](#disarm) before invoking it. It updates the same `state.json`, so Phase 7 reads one file whichever sources ran.
 
@@ -653,11 +636,10 @@ This phase never merges. It decides whether the PR is `ready` and hands the deci
 - **No blocker or major sits open in `state.json`'s `open[]`**, and no actionable review thread on the PR is unresolved — whoever left it. AND
 - **Nothing is stacked on top of this PR's base** — that is the precise question, and "the base is the default branch" only approximates it: plenty of repos ship through a release or integration branch, and such a repo could never deliver under that rule.
 
+  Read the PR's base with `gh pr view <N> --json baseRefName --jq .baseRefName`. A PR onto the default branch (Phase 0's) cannot be stacked: skip the query entirely. Otherwise:
+
   ```bash
-  BASE=$(gh pr view <N> --json baseRefName --jq .baseRefName)
-  DEFAULT=$(gh repo view --json defaultBranchRef --jq .defaultBranchRef.name)
-  # A PR onto the default branch cannot be stacked — skip the query entirely.
-  [ "$BASE" = "$DEFAULT" ] || gh pr list --state open --head "$BASE" --json number,url
+  gh pr list --state open --head <baseRefName> --json number,url
   ```
 
   The short-circuit is load-bearing, not an optimisation: `--head` matches on branch *name* and includes cross-repository PRs, so one open fork PR whose head branch is called `main` would otherwise mark **every** PR in the repo as stacked.
@@ -667,9 +649,7 @@ This phase never merges. It decides whether the PR is `ready` and hands the deci
 - All CI checks on the PR are green (`gh pr checks <N>` — wait for them as **Waiting on CI** says, and resolve any `[FAIL]` against the head commit's check-runs per Phase 6 before calling it red), AND
 - **The remote carries what you reviewed and fixed:**
 
-  ```bash
-  [ "$(git rev-parse HEAD)" = "$(gh pr view <N> --json headRefOid --jq .headRefOid)" ]
-  ```
+  `git rev-parse HEAD` and `gh pr view <N> --json headRefOid --jq .headRefOid`, each run on its own, print the same sha.
 
   A squash merge ships the branch GitHub holds. An unpushed fix is not delivered, it is lost — and because CI and the reviewer both read the remote, every other condition above would have gone green on the code *without* it. Push, let CI settle, then re-evaluate.
 

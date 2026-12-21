@@ -26,7 +26,7 @@ Decide from `git diff "$BASE_REF"...HEAD`, files and hunks. This follows `om-aut
 
 Labels already on the PR win. A human QA verdict (`qa-approved`, `qa-failed`) means change no QA label at all: don't re-add `needs-qa` after one. `needs-qa` means it needs QA: never add `skip-qa` next to them, and never remove them. A `skip-qa` on a PR that now needs QA is swapped for `needs-qa`.
 
-Add each label through [labels.md](labels.md)'s guard (`add-label.sh "$SLUG" <N> <name>`):
+Add each label through [labels.md](labels.md)'s guard (`add-label.sh <SLUG> <N> <name>`):
 - **Needs QA:** add `needs-qa` (and `gh pr edit <N> --remove-label <skip-qa>` if the PR carries it).
 - **No QA:** add `skip-qa`, and when it was added, comment once: `⏭️ skip-qa: <one-line reason>` (e.g. "docs and CI config only").
 
@@ -40,7 +40,7 @@ Only once Phase 6 has CI green on HEAD: QA of a head that CI fixes will replace 
 - **Automated:** `om-auto-qa-pr`'s comment, headed `## 📸 UI QA evidence — <verdict>`, with a `**Verified:** <branch> @ <short sha>` line.
 - **A pinned `qa-approved`** (a QA reviewer's, or a self-QA sign-off): a comment granting `qa-approved` with a `QA head: <sha>` line, the om pipeline's pin for a QA reviewer's verdict, while the PR still carries `qa-approved`.
 
-Count only comments by a collaborator with write access or higher (`gh api "repos/$SLUG/collaborators/<login>/permission" --jq .permission`); anyone can comment on a public PR. Read them with `gh api "repos/$SLUG/issues/<N>/comments" --paginate --jq '.[] | {user: .user.login, url: .html_url, body}'`. Of those whose sha is hex, resolves (`git rev-parse <sha>^{commit}` after a fetch) and has HEAD's patch-id (`"${CLAUDE_SKILL_DIR}/scripts/patch-id.sh" origin/<baseRefName> HEAD <sha>`), the newest decides. A `PASS` or a human `qa-approved` covers this change: skip the run and name the comment. A `FAIL` followed by your own refutation comment (step 3) for this patch-id means nothing changed since: skip the run and report the same `blocked`. A sha that doesn't resolve is not proof.
+Count only comments by a collaborator with write access or higher (`gh api "repos/<SLUG>/collaborators/<login>/permission" --jq .permission`); anyone can comment on a public PR. Read them with `gh api "repos/<SLUG>/issues/<N>/comments" --paginate --jq '.[] | {user: .user.login, url: .html_url, body}'`. Of those whose sha is hex, resolves (`git rev-parse <sha>^{commit}` after a fetch) and has HEAD's patch-id (`"${CLAUDE_SKILL_DIR}/scripts/patch-id.sh" origin/<baseRefName> HEAD <sha>`), the newest decides. A `PASS` or a human `qa-approved` covers this change: skip the run and name the comment. A `FAIL` followed by your own refutation comment (step 3) for this patch-id means nothing changed since: skip the run and report the same `blocked`. A sha that doesn't resolve is not proof.
 
 **Otherwise run it, in a throwaway worktree.** `om-auto-qa-pr` reuses (and re-points) the linked worktree it starts in, so never start it in the caller's checkout:
 
@@ -55,7 +55,7 @@ git worktree add --detach "$QAWT" HEAD
 **Put Phase 3's review on the record.** `om-auto-qa-pr` reviews a PR it can't see a review on before it QAs it. A label doesn't count, but a COMMENTED verdict on the current head by the PR's author does (GitHub refuses approve and request-changes from the author). Post one only when Phase 3's review is clean on this change: `review-loop`'s `state.json` has `sources.local.exit: converged` at a `reviewed_oid` with HEAD's patch-id and no blocker or major in `open[]`, or the inline fallback's one round left nothing actionable open and read HEAD. A review that ended `budget-exhausted` or left a blocker open gets no verdict. Also require all of these: the PR's `headRefOid` is HEAD, the PR's author is you (`gh api user --jq .login`), and you have no such review on this head yet:
 
 ```bash
-gh api "repos/$SLUG/pulls/<N>/reviews" -X POST -f event=COMMENT -f commit_id="$(git rev-parse HEAD)" \
+gh api "repos/<SLUG>/pulls/<N>/reviews" -X POST -f event=COMMENT -f commit_id="$(git rev-parse HEAD)" \
   -f body=$'## Verdict\n\n✅ approve\n\nLocal review by deliver (<review-loop, converged | inline fallback, one round>) at <short sha>; findings and handed-up items are in the PR body.'
 ```
 

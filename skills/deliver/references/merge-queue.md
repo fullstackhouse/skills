@@ -11,7 +11,7 @@ git fetch origin <default branch>
 for f in .mergify.yml .mergify.yaml .mergify/config.yml .mergify/config.yaml .github/mergify.yml .github/mergify.yaml; do
   git cat-file -e "origin/<default branch>:$f" 2>/dev/null && { echo "$f"; break; }
 done
-gh api "repos/$SLUG/rules/branches/<baseRefName>" --jq '[.[] | select(.type == "merge_queue")] | length'
+gh api "repos/<SLUG>/rules/branches/<baseRefName>" --jq '[.[] | select(.type == "merge_queue")] | length'
 ```
 
 - **`enqueue` role:** set in [labels.md](labels.md)'s roles, it is the queue's trigger label: a queue runs, and Enqueue adds that label without reading the Mergify config. Wait as `github` when the ruleset count is above 0, else as `mergify`.
@@ -27,7 +27,7 @@ Only after steps 1–7 pass on `<sha>`: the queue adds a test on the latest base
 - Mergify: its queued label is on (`merge_queue.queued_label`, default `queued`; `null` sets none), or the "Mergify Merge Queue" check's title is `In merge queue` or `Running merge queue checks`.
 - <a id="github-state"></a>GitHub: `isInMergeQueue` is true. `gh pr view` has no such field; read it with GraphQL, as `scripts/queue-wait.sh` does:
   ```bash
-  gh api graphql -f query='query($o:String!,$n:String!,$p:Int!){repository(owner:$o,name:$n){pullRequest(number:$p){id isInMergeQueue autoMergeRequest{enabledAt}}}}' -f o="${SLUG%/*}" -f n="${SLUG#*/}" -F p=<N>
+  gh api graphql -f query='query($o:String!,$n:String!,$p:Int!){repository(owner:$o,name:$n){pullRequest(number:$p){id isInMergeQueue autoMergeRequest{enabledAt}}}}' -f o=<o> -f n=<r> -F p=<N>
   ```
 
 **The `enqueue` role is set:** `<X>` is that label; add it as below, whichever queue runs.
@@ -49,7 +49,7 @@ Otherwise step 8's review branches apply.
 Other conditions beside the label must hold too; Mergify's check run names any that don't. Remove a `dequeued` label left by an earlier attempt (`merge_queue.dequeued_label`, default `dequeued`), then:
 
 ```bash
-"${CLAUDE_SKILL_DIR}/scripts/add-label.sh" "$SLUG" <N> <X>   # role or 1–2; e.g. auto_merge_conditions: [label = queue] → queue
+"${CLAUDE_SKILL_DIR}/scripts/add-label.sh" <SLUG> <N> <X>   # role or 1–2; e.g. auto_merge_conditions: [label = queue] → queue
 gh pr comment <N> --body "@mergifyio queue"                    # 3, or after the label as below
 ```
 
@@ -85,7 +85,7 @@ On its reply:
 - `closed`: `blocked: closed while queued`.
 - `dequeued`: read why, from the queue check's text and the queue's latest PR comment:
   ```bash
-  gh api "repos/$SLUG/commits/<sha>/check-runs" --jq '.check_runs[] | select(.name | test("Mergify|[Mm]erge queue")) | {name, conclusion, title: .output.title, summary: .output.summary}'
+  gh api "repos/<SLUG>/commits/<sha>/check-runs" --jq '.check_runs[] | select(.name | test("Mergify|[Mm]erge queue")) | {name, conclusion, title: .output.title, summary: .output.summary}'
   gh pr view <N> --json comments --jq '[.comments[] | select(.author.login | test("mergify"))] | last | .body'
   ```
   A failed check (`checks-failed`) is red CI on the latest base: Phase 6 fixes it and pushes it after [disarm](../SKILL.md#disarm), then step 2, which re-proves it through steps 5–7 before step 8 enqueues it again. An interrupted or timed-out check (`checks-interrupted`, `checks-timeout`): requeue once: remove the dequeued label, then `@mergifyio queue` (GitHub: `gh pr merge` again). A conflict: update the branch as step 8's `DIRTY` does, then enqueue again. Anything else, or a second dequeue: `blocked: dequeued: <reason>`.
