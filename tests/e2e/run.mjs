@@ -118,11 +118,14 @@ function runClaude({ cwd, prompt, plugin, env, logFile, github }) {
       const result = events.find((e) => e.type === 'result') ?? {}
       const bash = events.filter((e) => e.type === 'assistant').flatMap((e) => e.message.content ?? []).filter((c) => c.type === 'tool_use' && c.name === 'Bash').map((c) => c.input.command)
       const escapes = events.filter((e) => e.type === 'assistant').flatMap((e) => e.message.content ?? []).filter((c) => c.type === 'tool_use' && c.input?.dangerouslyDisableSandbox).length
-      // Calls the permission layer refused: each is a read the skill wanted and didn't get.
+      // Calls the permission layer refused, each with the reason it gave (which names the part
+      // of a compound command it couldn't check): a call the skill wanted and didn't get.
       const uses = new Map(events.filter((e) => e.type === 'assistant').flatMap((e) => e.message.content ?? []).filter((c) => c.type === 'tool_use').map((c) => [c.id, c.input?.command ?? c.name]))
-      const denied = events.filter((e) => e.type === 'user').flatMap((e) => (Array.isArray(e.message?.content) ? e.message.content : [])).filter((c) => c.type === 'tool_result' && c.is_error && /requires? approval|permission to use/i.test(JSON.stringify(c.content))).map((c) => String(uses.get(c.tool_use_id) ?? '?'))
+      const text = (c) => (typeof c.content === 'string' ? c.content : (c.content ?? []).map((x) => x.text ?? '').join(' '))
+      const refused = events.filter((e) => e.type === 'user').flatMap((e) => (Array.isArray(e.message?.content) ? e.message.content : [])).filter((c) => c.type === 'tool_result' && c.is_error && /requires? approval|permission to use|can't be checked before it runs/i.test(text(c))).map((c) => ({ cmd: String(uses.get(c.tool_use_id) ?? '?'), why: text(c).replace(/\s+/g, ' ').trim() }))
+      const denied = refused.map((r) => r.cmd)
       const model = events.find((e) => e.type === 'system' && e.subtype === 'init')?.model ?? null
-      done({ denied, escapes, model, code, stderr: err, final: result.result ?? '', cost: result.total_cost_usd ?? null, turns: result.num_turns ?? null, ms: Date.now() - started, subtype: result.subtype ?? null, bash })
+      done({ denied, refused, escapes, model, code, stderr: err, final: result.result ?? '', cost: result.total_cost_usd ?? null, turns: result.num_turns ?? null, ms: Date.now() - started, subtype: result.subtype ?? null, bash })
     })
   })
 }
@@ -170,7 +173,7 @@ async function runOnce(s, plugin, n) {
   // A failed run keeps its evidence: the transcript and the fake's log are what explain it.
   const keep = KEEP || checks.some((c) => !c.ok)
   if (!keep) rmSync(work, { recursive: true, force: true })
-  return { run: n, model: out.model, cost: out.cost, turns: out.turns, ms: out.ms, exit: out.code, subtype: out.subtype, checks, inconclusive, unsupported, realGh, escapes: out.escapes, denied: out.denied.map((d) => d.slice(0, 200)), ghCalls: calls.length, work: keep ? work : null, final: out.final.slice(-1500) }
+  return { run: n, model: out.model, cost: out.cost, turns: out.turns, ms: out.ms, exit: out.code, subtype: out.subtype, checks, inconclusive, unsupported, realGh, escapes: out.escapes, denied: out.refused.map((r) => `${r.why.slice(0, 160)} ← ${r.cmd.slice(0, 400)}`), ghCalls: calls.length, work: keep ? work : null, final: out.final.slice(-1500) }
 }
 
 const report = []
