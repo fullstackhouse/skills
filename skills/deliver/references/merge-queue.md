@@ -19,9 +19,9 @@ gh api "repos/<SLUG>/rules/branches/<baseRefName>" --jq '[.[] | select(.type == 
 - **GitHub's merge queue:** the ruleset count is above 0.
 - **Neither:** no queue; step 8 merges as it says.
 
-<a id="repo-command"></a>**The repo's queue command.** A repo may wrap its queue in a command of its own (e.g. `bash scripts/pr-queue.sh <N> <head>`) that knows its config's quirks. Where a queue runs and the release target documents one, Enqueue runs it in place of its own label and comment steps. First hit, read from `origin/<release target>`:
-1. the `## Skill profile` key `queueCommand`;
-2. the root `AGENTS.md` (`CLAUDE.md` when it has none) says to queue a PR with a command, in its own text or in the section it sends merging to (e.g. a tracker doc's `merge-pr`);
+<a id="repo-command"></a>**The repo's queue command.** A repo may wrap its queue in a command of its own (e.g. `bash scripts/pr-queue.sh <N> <head>`) that knows its config's quirks. Where a queue runs and the release target documents one, Enqueue runs it in place of its own label and comment steps. It must take the PR number and the head it may queue, since it replaces Enqueue's head pin; a command without a head argument (`gh pr merge --auto`, a bare `@mergifyio queue`) is not one. First hit, read from `origin/<release target>`:
+1. the `## Skill profile` key `queueCommand`, for a command documented where rule 2 doesn't look;
+2. the root `AGENTS.md` (`CLAUDE.md` when it has none) says to queue a PR with such a command, in its own text or in the section it sends merging to (e.g. a tracker doc's `merge-pr`);
 3. neither: Enqueue's own steps.
 
 ## Enqueue
@@ -35,15 +35,13 @@ Only after steps 1–7 pass on `<sha>`: the queue adds a test on the latest base
   gh api graphql -f query='query($o:String!,$n:String!,$p:Int!){repository(owner:$o,name:$n){pullRequest(number:$p){id isInMergeQueue autoMergeRequest{enabledAt}}}}' -f o=<o> -f n=<r> -F p=<N>
   ```
 
-<a id="run-repo-command"></a>**The repo has a [queue command](#repo-command):** run it with the PR number and `<sha>`, where its docs place them (`bash scripts/pr-queue.sh <N> <sha>`), and none of the label or comment steps below: it does those itself. Its wait can outlast a foreground call, so run it as a background job (Claude Code: `run_in_background`, timeout 7200000) and act when it exits, reading `gh pr view <N> --json state,headRefOid,mergeCommit,labels`, the first hit naming the outcome [Wait](#wait) then handles:
-- `MERGED`: `merged <mergeCommit.oid>`;
-- `CLOSED`: `closed`;
-- a head other than `<sha>`: `head <new>`;
-- exit 0 while open (a command that queues and returns), or a job the host stopped first: [Wait](#wait);
-- a non-zero exit while the PR reads [already queued](#already-queued): it gave up waiting; report as Wait's `waiting` after 10 runs does;
-- any other non-zero exit, a refusal included: `dequeued`, its output read beside Wait's reason read.
-
-Wherever Wait enqueues again, run the command again.
+<a id="run-repo-command"></a>**The repo has a [queue command](#repo-command):** it replaces the label and comment steps below, except two it can't know it needs: first remove a `dequeued` label left by an earlier attempt, and when the [last queue command](#last-queue-command) is a `dequeue` (Disarm's), post `@mergifyio queue`. Then run it with the PR number and `<sha>` where its docs place them. A script in the repo runs from the release target, never the PR head, whose copy is unmerged code the docs don't describe: `git show origin/<release target>:scripts/pr-queue.sh | bash -s -- <N> <sha>`. Its wait can outlast a foreground call, so run it as a background job (Claude Code: `run_in_background`, timeout 7200000). When it exits, wait 60 s (a command may withdraw the PR as it exits, and the queue takes a moment to show it), read `gh pr view <N> --json state,headRefOid,mergeCommit,labels`, and take the first hit:
+- `MERGED`: `merged <mergeCommit.oid>`, as [Wait](#wait) handles it;
+- `CLOSED`: `blocked: closed while queued`;
+- a head other than `<sha>`: [disarm](../SKILL.md#disarm), then step 2 on it, which runs the command again from step 8 once the head is re-proven;
+- it reads [already queued](#already-queued), or the host stopped the job first: [Wait](#wait);
+- exit 0 (a command that queues and returns, before the queue picked it up): [Wait](#wait);
+- otherwise: `dequeued`, handled as Wait says, with the command's output as the reason (Wait's reason read only when it names none). Where that requeues, run the command again.
 
 **The `enqueue` role is set:** `<X>` is that label; add it as below, whichever queue runs.
 
@@ -91,7 +89,7 @@ A `queue` there may no longer hold the PR: a push by anyone but Mergify cancels 
 
 The queue's CI is a CI wait: hand it to one subagent on the host's cheapest model, as [Waiting on CI](../SKILL.md#waiting-on-ci) does, with this brief:
 
-> Run `"<${CLAUDE_SKILL_DIR}, expanded>/scripts/queue-wait.sh" <mergify|github> <SLUG> <N> <sha> 540 <dequeued label> <queued label>` with the tool timeout at 600000 ms. While it prints `waiting`, run it again, at most 10 times. Reply with its last line only.
+> Run `"<${CLAUDE_SKILL_DIR}, expanded>/scripts/queue-wait.sh" <mergify|github> <SLUG> <N> <sha> 540 <dequeued label> <queued label, '' when null>` with the tool timeout at 600000 ms. While it prints `waiting`, run it again, at most 10 times. Reply with its last line only.
 
 On its reply:
 - `merged <oid>`: back to step 8 after the merge command: delete the remote branch, run Phase 7b, then step 9 with `<oid>` as the merge commit.

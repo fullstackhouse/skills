@@ -15,7 +15,7 @@ cat > "$STUB/gh" <<EOF
 #!/bin/bash
 case "\$1 \$2" in
   "api graphql") read -r st hd < "$W/state"; echo "\$st \$hd - false false" ;;
-  "pr view") cat "$W/labels" ;;
+  "pr view") [ -e "$W/labels-fail" ] && exit 1; cat "$W/labels" ;;
   api\ repos/*check-runs*) cat "$W/check" ;;
   *) echo "stub gh: unexpected \$*" >&2; exit 9 ;;
 esac
@@ -32,6 +32,10 @@ pr OPEN "" $'merge-queue\ndequeued\n'; run
 check "dequeued without queued is a dequeue" dequeued "$out"
 pr OPEN "" $'gone\nlisted\n'; run gone listed
 check "custom labels: listed beside gone keeps waiting" waiting "$out"
+pr OPEN "" $'gone\n'; run gone listed
+check "custom labels: gone without listed is a dequeue" dequeued "$out"
+pr OPEN "" $'dequeued\n'; touch "$W/labels-fail"; run; rm "$W/labels-fail"
+check "a failed label read is no news" waiting "$out"
 pr OPEN "" $'queued\ndequeued\n'; run dequeued ""
 check "no queued label configured: dequeued alone counts" dequeued "$out"
 pr OPEN "" $'queued\n' failure; run

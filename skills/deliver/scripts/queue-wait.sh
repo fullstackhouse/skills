@@ -9,9 +9,10 @@
 #   head <sha>              the PR's head is no longer <head-sha>
 #   dequeued                the queue took it out (Mergify: its dequeued label without its queued label, or a failed
 #                           "Mergify Merge Queue" check run completed since the start; GitHub: neither queued nor auto-merge)
-# Right after a requeue Mergify keeps `dequeued` for ~30 s while `queued` is already on: that is no dequeue.
-# An empty queued-label (Mergify's queued_label: null) reads `dequeued` alone.
 #   waiting                 still queued when <seconds> ran out; run it again
+# Right after a requeue Mergify keeps `dequeued` for ~30 s (observed) while `queued` is already on:
+# that is no dequeue. An empty queued-label (Mergify's queued_label: null) reads `dequeued` alone.
+# A failed label read counts as no news; the next poll reads again.
 # Read-only. Exit 2 on a usage or API error.
 set -euo pipefail
 [ $# -ge 4 ] || { echo "usage: queue-wait.sh <mergify|github> <owner/repo> <pr> <head-sha> [seconds] [dequeued-label] [queued-label]" >&2; exit 2; }
@@ -35,8 +36,7 @@ while :; do
   if [ "$kind" = github ]; then
     [ "$inq" = true ] || [ "$auto" = true ] || { echo dequeued; exit 0; }
   else
-    labels=$(gh pr view "$pr" --repo "$slug" --json labels --jq '.labels[].name') ||
-      { echo "error: cannot read PR $pr labels" >&2; exit 2; }
+    labels=$(gh pr view "$pr" --repo "$slug" --json labels --jq '.labels[].name') || labels=
     if grep -qxF "$dlabel" <<<"$labels" && { [ -z "$qlabel" ] || ! grep -qxF "$qlabel" <<<"$labels"; }; then
       echo dequeued; exit 0
     fi

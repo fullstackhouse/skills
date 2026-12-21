@@ -162,10 +162,11 @@ The repo-agnostic skills (`deliver`, `review-loop`, `upstream-pr`, `bug-hunt`, `
 - **Human reviewers** — `reviewers`, offered in order as `Request review` moves on a PR that
   needs an approval, and requested when a Deliver click meets a missing approval the clicker
   can't bypass. Unset, candidates are derived from who reviews the repo's merged PRs.
-- **queueCommand** — the repo's own command that queues a PR and waits for its merge, called with
-  the PR number and the approved head (e.g. `bash scripts/pr-queue.sh <N> <head>`). `deliver` runs
-  it instead of its own enqueue steps. Unset, it uses the command the root `AGENTS.md` says queues
-  a PR, if any.
+- **queueCommand** — the repo's own command that queues a PR (and usually waits for its merge),
+  called with the PR number and the approved head (e.g. `bash scripts/pr-queue.sh <N> <head>`);
+  a repo script runs from the release target's copy. `deliver` runs it instead of its own enqueue
+  steps. Set it only when the command is documented somewhere other than the root `AGENTS.md`;
+  unset, `deliver` uses the command that file says queues a PR, if any.
 - **Review bypass** — not a profile knob: `reviewBypassAuthors` in the repo's
   `.ai/agentic.config.json` lists the GitHub logins whose PRs merge without a peer's approval.
   `deliver` offers no review moves for their PRs and merges them through the repo's merge path
