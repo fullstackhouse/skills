@@ -158,6 +158,8 @@ const refOid = (branch) => {
   return r.status === 0 ? r.stdout.trim() : null
 }
 
+const isAncestor = (a, b) => spawnSync('git', ['merge-base', '--is-ancestor', a, b], { cwd: REMOTE }).status === 0
+
 // ---------- model ---------------------------------------------------------------------
 const repo = () => state.repo
 const slug = () => repo().nameWithOwner
@@ -195,6 +197,8 @@ function live(pr) {
   let mergeStateStatus = pr.mergeStateStatus
   if (!mergeStateStatus || pr.deriveMergeState !== false) {
     mergeStateStatus = pr.isDraft ? 'DRAFT' : red ? 'BLOCKED' : pending ? 'BLOCKED' : reviewDecision === 'REVIEW_REQUIRED' || reviewDecision === 'CHANGES_REQUESTED' ? 'BLOCKED' : 'CLEAN'
+    // Branch protection's "require branches to be up to date": a head the base moved past is BEHIND.
+    if (mergeStateStatus === 'CLEAN' && pr.requireUpToDate && pr.state === 'OPEN' && !isAncestor(`refs/heads/${pr.baseRefName}`, head)) mergeStateStatus = 'BEHIND'
   }
   const latest = {}
   for (const r of pr.reviews ?? []) latest[r.author.login] = r
