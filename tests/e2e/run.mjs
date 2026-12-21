@@ -180,7 +180,7 @@ async function runOnce(s, plugin, n) {
   // A failed run keeps its evidence: the transcript and the fake's log are what explain it.
   const keep = KEEP || checks.some((c) => !c.ok)
   if (!keep) rmSync(work, { recursive: true, force: true })
-  return { run: n, model: out.model, cost: out.cost, turns: out.turns, ms: out.ms, exit: out.code, subtype: out.subtype, checks, inconclusive, unsupported, realGh, escapes: out.escapes, escaped: out.escaped, denied: out.refused.map((r) => `${r.why.slice(0, 160)} ← ${r.cmd.slice(0, 400)}`), ghCalls: calls.length, work: keep ? work : null, final: out.final.slice(-1500) }
+  return { run: n, model: out.model, cost: out.cost, turns: out.turns, ms: out.ms, exit: out.code, subtype: out.subtype, checks, inconclusive, unsupported, realGh, escapes: out.escapes, escaped: out.escaped, denied: out.refused.map((r) => `${r.why.slice(0, 300)} ← ${r.cmd.slice(0, 400)}`), ghCalls: calls.length, work: keep ? work : null, final: out.final.slice(-1500) }
 }
 
 const report = []
@@ -202,6 +202,8 @@ for (const s of scenarios) {
       for (const u of r.unsupported) console.log(`    ⚠ fake-gh unsupported: ${u}`)
       for (const d of r.denied) console.log(`    ⚠ denied: ${d}`)
       for (const d of r.escaped) console.log(`    ⚠ unsandboxed: ${d}`)
+      // CI keeps no transcript, so a run that didn't pass shows how the agent's report ended.
+      if (r.inconclusive.length || fails.length) console.log(`    final report ends: ${r.final.slice(-700).replace(/\n+/g, ' ⏎ ')}`)
     }
   } finally { plugin.done() }
   const verdicts = verdictsOf([...s.checks, ...BUILTIN], runs)
