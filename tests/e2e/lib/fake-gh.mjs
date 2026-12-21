@@ -626,15 +626,6 @@ function cmdApi(rest) {
   }
   if ((m = rest2.match(/^commits\/([^/]+)\/status$/))) return out({ state: 'success', statuses: [], total_count: 0 }, flags)
   if ((m = rest2.match(/^commits\/([^/]+)\/pulls$/))) return out(Object.values(state.prs ?? {}).map(live).filter((p) => p.headRefOid === m[1]).map((p) => ({ number: p.number, state: p.state === 'OPEN' ? 'open' : 'closed' })), flags)
-  // A file's contents at a ref (default: the default branch), read from the bare repo; a missing one is a 404.
-  if ((m = rest2.match(/^contents\/(.+)$/)) && method === 'GET') {
-    const ref = q.get('ref') ?? repo().defaultBranch
-    const file = decodeURIComponent(m[1])
-    const sha = spawnSync('git', ['rev-parse', '--verify', '-q', `${ref}:${file}`], { cwd: REMOTE, encoding: 'utf8' })
-    if (sha.status !== 0 || git(['cat-file', '-t', sha.stdout.trim()]) !== 'blob') notFound()
-    const body = spawnSync('git', ['cat-file', 'blob', sha.stdout.trim()], { cwd: REMOTE })
-    return out({ type: 'file', name: file.split('/').pop(), path: file, sha: sha.stdout.trim(), size: body.stdout.length, encoding: 'base64', content: body.stdout.toString('base64') }, flags)
-  }
   if (rest2 === 'actions/runs' || rest2.match(/^actions\/workflows\/[^/]+\/runs$/)) return out({ total_count: (state.runs ?? []).length, workflow_runs: state.runs ?? [] }, flags)
   if (rest2 === 'actions/workflows') return out({ total_count: 0, workflows: [] }, flags)
   // Git data: refs and commits in the bare repo. om-* skills hold a claim as a lock ref

@@ -61,20 +61,6 @@ test('short flags mean what gh means by them, per command', () => {
   } finally { w.done() }
 })
 
-test('contents reads a file from the default branch, or a ref; a missing one is a 404', () => {
-  const w = world()
-  try {
-    const main = w.gh(['api', 'repos/acme/widget/contents/src/cart.js', '--jq', '.content | @base64d'])
-    assert.equal(main.code, 0)
-    assert.match(main.out, /i\.price \* i\.qty/)
-    assert.match(w.gh(['api', 'repos/acme/widget/contents/src/cart.js?ref=fix-cart-cents', '--jq', '.content | @base64d']).out, /cents/)
-    const missing = w.gh(['api', 'repos/acme/widget/contents/.mergify.yml'])
-    assert.equal(missing.code, 1)
-    assert.match(missing.err, /HTTP 404/)
-    assert.ok(!w.calls().some((c) => c.unsupported))
-  } finally { w.done() }
-})
-
 test('a pipe into --body-file - does not stall on the lock', () => {
   const w = world()
   try {
