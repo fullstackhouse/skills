@@ -19,6 +19,11 @@ gh api "repos/<SLUG>/rules/branches/<baseRefName>" --jq '[.[] | select(.type == 
 - **GitHub's merge queue:** the ruleset count is above 0.
 - **Neither:** no queue; step 8 merges as it says.
 
+<a id="repo-command"></a>**The repo's queue command.** A repo may wrap its queue in a command of its own (e.g. `bash scripts/pr-queue.sh <N> <head>`) that knows its config's quirks. Where a queue runs and the release target documents one, Enqueue runs it in place of its own label and comment steps. First hit, read from `origin/<release target>`:
+1. the `## Skill profile` key `queueCommand`;
+2. the root `AGENTS.md` (`CLAUDE.md` when it has none) says to queue a PR with a command, in its own text or in the section it sends merging to (e.g. a tracker doc's `merge-pr`);
+3. neither: Enqueue's own steps.
+
 ## Enqueue
 
 Only after steps 1–7 pass on `<sha>`: the queue adds a test on the latest base, it replaces none of deliver's gates (hard stops, QA sign-off, CI green on the head, the review proof). In step 8, `DIRTY` is first updated as step 8 says (a conflict needs a [base update](../SKILL.md#update-after-approval) before any queue can test it), and `BLOCKED` with `REVIEW_REQUIRED` takes step 8's non-admin branches (a review already requested: request no one else, `awaiting-review`; none requested: request the first review candidate, `awaiting-review`) unless Mergify [queues it unapproved](#unapproved) or the PR's author is in [`reviewBypassAuthors`](../SKILL.md#review-bypass), which enqueue it and request no one (a queue that still holds the PR for an approval shows in [Wait](#wait); page no one then either); everything else, `BEHIND` included, enqueues without updating the branch. The queue tests on the latest base, so bringing the branch up to date first only spends a CI run.
@@ -29,6 +34,16 @@ Only after steps 1–7 pass on `<sha>`: the queue adds a test on the latest base
   ```bash
   gh api graphql -f query='query($o:String!,$n:String!,$p:Int!){repository(owner:$o,name:$n){pullRequest(number:$p){id isInMergeQueue autoMergeRequest{enabledAt}}}}' -f o=<o> -f n=<r> -F p=<N>
   ```
+
+<a id="run-repo-command"></a>**The repo has a [queue command](#repo-command):** run it with the PR number and `<sha>`, where its docs place them (`bash scripts/pr-queue.sh <N> <sha>`), and none of the label or comment steps below: it does those itself. Its wait can outlast a foreground call, so run it as a background job (Claude Code: `run_in_background`, timeout 7200000) and act when it exits, reading `gh pr view <N> --json state,headRefOid,mergeCommit,labels`, the first hit naming the outcome [Wait](#wait) then handles:
+- `MERGED`: `merged <mergeCommit.oid>`;
+- `CLOSED`: `closed`;
+- a head other than `<sha>`: `head <new>`;
+- exit 0 while open (a command that queues and returns), or a job the host stopped first: [Wait](#wait);
+- a non-zero exit while the PR reads [already queued](#already-queued): it gave up waiting; report as Wait's `waiting` after 10 runs does;
+- any other non-zero exit, a refusal included: `dequeued`, its output read beside Wait's reason read.
+
+Wherever Wait enqueues again, run the command again.
 
 **The `enqueue` role is set:** `<X>` is that label; add it as below, whichever queue runs.
 
@@ -76,18 +91,20 @@ A `queue` there may no longer hold the PR: a push by anyone but Mergify cancels 
 
 The queue's CI is a CI wait: hand it to one subagent on the host's cheapest model, as [Waiting on CI](../SKILL.md#waiting-on-ci) does, with this brief:
 
-> Run `"<${CLAUDE_SKILL_DIR}, expanded>/scripts/queue-wait.sh" <mergify|github> <SLUG> <N> <sha> 540 <dequeued label>` with the tool timeout at 600000 ms. While it prints `waiting`, run it again, at most 10 times. Reply with its last line only.
+> Run `"<${CLAUDE_SKILL_DIR}, expanded>/scripts/queue-wait.sh" <mergify|github> <SLUG> <N> <sha> 540 <dequeued label> <queued label>` with the tool timeout at 600000 ms. While it prints `waiting`, run it again, at most 10 times. Reply with its last line only.
 
 On its reply:
 - `merged <oid>`: back to step 8 after the merge command: delete the remote branch, run Phase 7b, then step 9 with `<oid>` as the merge commit.
 - `waiting` after 10 runs (90 min): report `awaiting-queue`, `Now: waiting on the merge queue`, with what the queue's check says it waits on (read it as for `dequeued` below). The PR stays queued; a re-run resumes the wait.
 - `head <new>`: in-place queues update the branch themselves. Run same-change(`<sha>`, `<new>`): same change, wait again on `<new>`; changed, [disarm](../SKILL.md#disarm) it, since an [update after approval](../SKILL.md#update-after-approval) counts only once re-proven, then step 2.
 - `closed`: `blocked: closed while queued`.
-- `dequeued`: read why, from the queue check's text and the queue's latest PR comment:
+- `dequeued`: read why, from the queue check's text and Mergify's latest dequeue report. Mergify edits its status comment in place and answers each command in a new one, so its newest comment is often not the dequeue: take the last `mergify:report` whose `kind` is `merge_queue.status` and `state` is `dequeued`, by `updated_at` (else its latest comment's text):
   ```bash
   gh api "repos/<SLUG>/commits/<sha>/check-runs" --jq '.check_runs[] | select(.name | test("Mergify|[Mm]erge queue")) | {name, conclusion, title: .output.title, summary: .output.summary}'
-  gh pr view <N> --json comments --jq '[.comments[] | select(.author.login | test("mergify"))] | last | .body'
+  gh api --paginate --slurp "repos/<SLUG>/issues/<N>/comments?per_page=100" | jq '[.[][] | select(.user.login | test("^mergify"))] | sort_by(.updated_at)
+    | ([.[].body | capture("<!-- mergify:report (?<r>.*) -->").r | try fromjson catch empty | select(.kind == "merge_queue.status" and .state == "dequeued")] | last
+      | select(.) | {title, reason: .dequeue_reason, waiting_for}) // (last | .body)'
   ```
-  A failed check (`checks-failed`) is red CI on the latest base: Phase 6 fixes it and pushes it after [disarm](../SKILL.md#disarm), then step 2, which re-proves it through steps 5–7 before step 8 enqueues it again. An interrupted or timed-out check (`checks-interrupted`, `checks-timeout`): requeue once: remove the dequeued label, then `@mergifyio queue` (GitHub: `gh pr merge` again). A conflict: update the branch as step 8's `DIRTY` does, then enqueue again. Anything else, or a second dequeue: `blocked: dequeued: <reason>`.
+  A failed check (`checks-failed`) is red CI on the latest base: Phase 6 fixes it and pushes it after [disarm](../SKILL.md#disarm), then step 2, which re-proves it through steps 5–7 before step 8 enqueues it again. An interrupted or timed-out check (`checks-interrupted`, `checks-timeout`): requeue once: remove the dequeued label, then `@mergifyio queue` (GitHub: `gh pr merge` again; a [repo command](#run-repo-command): run it again). A conflict: update the branch as step 8's `DIRTY` does, then enqueue again. Anything else, or a second dequeue: `blocked: dequeued: <reason>`.
 
 Never merge a dequeued PR directly to get it through.
