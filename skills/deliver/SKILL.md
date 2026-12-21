@@ -304,7 +304,7 @@ It compares `git patch-id --verbatim` of `git diff <merge-base>..<head>` for eac
    git fetch origin
    git switch --detach <sha>
    ```
-   Run every later git command in this working copy, and on every exit switch back to what you noted (`git switch <branch>`, or `git switch --detach <noted sha>`). Detached, the named branch is never touched: every push the phases make goes to the named ref with a lease, as in rebase-and-prove step 4, and every `gh pr` call names `<N>`. review-loop's `state.json` stays where it was, in this checkout's run directory.
+   Run every later git command in this working copy, and on every exit switch back to what you noted (`git switch <branch>`, or `git switch --detach <noted sha>`). Detached, the named branch is never touched: every push the phases make goes to the named ref with a lease, as in rebase-and-prove step 4, and every `gh pr` call names `<N>`. A detached HEAD has no branch name, so review-loop's run directory is still the PR branch's: `<runs>/review-loop/<headRefName, / as ->/`. Read its `state.json` there for the review [proof](#proof), and point the loop at that directory when it runs.
 4. **Base.**
    - **No `--parent`:** `baseRefName` must be a release target. If an open PR heads it instead, the click waits for that parent to merge, as it waits for CI: report `Now: waiting on #<n> merged`, and `blocked-on-parent-PR #<n>` until it lands. Any other base: `blocked: base is not a release target`, and stop.
    - **`--parent` given:** read the parent with `gh pr view <P> --json state,headRefName,baseRefName,headRefOid,mergeCommit`. Stop with the named report if any check fails:
