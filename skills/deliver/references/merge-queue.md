@@ -76,17 +76,19 @@ A `queue` there may no longer hold the PR: a push by anyone but Mergify cancels 
 
 The queue's CI is a CI wait: hand it to one subagent on the host's cheapest model, as [Waiting on CI](../SKILL.md#waiting-on-ci) does, with this brief:
 
-> Run `"<${CLAUDE_SKILL_DIR}, expanded>/scripts/queue-wait.sh" <mergify|github> <SLUG> <N> <sha> 540 <dequeued label>` with the tool timeout at 600000 ms. While it prints `waiting`, run it again, at most 10 times. Reply with its last line only.
+> Run `"<${CLAUDE_SKILL_DIR}, expanded>/scripts/queue-wait.sh" <mergify|github> <SLUG> <N> <sha> 540 <dequeued label> <queued label, '' when null>` with the tool timeout at 600000 ms. While it prints `waiting`, run it again, at most 10 times. Reply with its last line only.
 
 On its reply:
 - `merged <oid>`: back to step 8 after the merge command: delete the remote branch, run Phase 7b, then step 9 with `<oid>` as the merge commit.
 - `waiting` after 10 runs (90 min): report `awaiting-queue`, `Now: waiting on the merge queue`, with what the queue's check says it waits on (read it as for `dequeued` below). The PR stays queued; a re-run resumes the wait.
 - `head <new>`: in-place queues update the branch themselves. Run same-change(`<sha>`, `<new>`): same change, wait again on `<new>`; changed, [disarm](../SKILL.md#disarm) it, since an [update after approval](../SKILL.md#update-after-approval) counts only once re-proven, then step 2.
 - `closed`: `blocked: closed while queued`.
-- `dequeued`: read why, from the queue check's text and the queue's latest PR comment:
+- `dequeued`: read why, from the queue check's text and Mergify's status report. Mergify writes one status comment per queue attempt (a `mergify:report` whose `kind` is `merge_queue.status`), edits it in place, and touches the previous one when it opens the next, so take the newest by comment id, not by `updated_at`; its other comments are command replies. A newest report whose `state` is not `dequeued` is not updated yet: read it again in a minute, else go by the check's text. With no report, take its latest comment's text:
   ```bash
   gh api "repos/<SLUG>/commits/<sha>/check-runs" --jq '.check_runs[] | select(.name | test("Mergify|[Mm]erge queue")) | {name, conclusion, title: .output.title, summary: .output.summary}'
-  gh pr view <N> --json comments --jq '[.comments[] | select(.author.login | test("mergify"))] | last | .body'
+  gh api --paginate --slurp "repos/<SLUG>/issues/<N>/comments?per_page=100" | jq '[.[][] | select(.user.login | test("^mergify"))] | sort_by(.id)
+    | ([.[].body | capture("<!-- mergify:report (?<r>.*) -->").r | try fromjson catch empty | select(.kind == "merge_queue.status")] | last
+      | select(.) | {state, title, reason: .dequeue_reason, waiting_for}) // (last | .body)'
   ```
   A failed check (`checks-failed`) is red CI on the latest base: Phase 6 fixes it and pushes it after [disarm](../SKILL.md#disarm), then step 2, which re-proves it through steps 5–7 before step 8 enqueues it again. An interrupted or timed-out check (`checks-interrupted`, `checks-timeout`): requeue once: remove the dequeued label, then `@mergifyio queue` (GitHub: `gh pr merge` again). A conflict: update the branch as step 8's `DIRTY` does, then enqueue again. Anything else, or a second dequeue: `blocked: dequeued: <reason>`.
 
