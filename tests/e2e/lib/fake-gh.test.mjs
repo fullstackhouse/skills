@@ -253,6 +253,20 @@ test('an approval turns mergeStateStatus from BLOCKED to CLEAN', () => {
   } finally { w.done() }
 })
 
+test('a PR whose base moved on is BEHIND under requireUpToDate, and CLEAN once the base is merged in', () => {
+  const w = world({ pr: { requireUpToDate: true, reviews: [{ author: { login: 'bo-dev' }, state: 'APPROVED' }] } })
+  try {
+    const status = () => w.gh(['pr', 'view', '7', '--json', 'mergeStateStatus', '-q', '.mergeStateStatus']).out.trim()
+    assert.equal(status(), 'CLEAN')
+    w.git('checkout', '-q', 'main'); writeFileSync(join(w.repo, 'NOTES.md'), 'notes\n')
+    w.git('add', '-A'); w.git('commit', '-q', '-m', 'docs: notes'); pushAs('git', ['push', '-q', 'origin', 'main'], w.repo, { ...w.env, FAKE_GH_INTERNAL: '1' })
+    assert.equal(status(), 'BEHIND')
+    assert.equal(w.gh(['pr', 'merge', '7', '--squash']).code, 1, 'a BEHIND PR does not merge')
+    w.git('checkout', '-q', 'fix-cart-cents'); w.git('merge', '-q', '--no-edit', 'main'); pushAs('git', ['push', '-q', 'origin', 'HEAD:refs/heads/fix-cart-cents'], w.repo, w.env)
+    assert.equal(status(), 'CLEAN')
+  } finally { w.done() }
+})
+
 test('a run the fake could not see is inconclusive', () => {
   const clean = { calls: [{ argv: ['pr', 'view'] }], subtype: 'success' }
   assert.deepEqual(inconclusiveReasons(clean), [])

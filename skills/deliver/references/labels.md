@@ -25,7 +25,7 @@ The release target is the one the PR lands on (for a stacked PR, its parent's), 
 **Add a label only through the guard**, since `gh pr edit --add-label` fails on a label the repo lacks:
 
 ```bash
-"${CLAUDE_SKILL_DIR}/scripts/add-label.sh" "$SLUG" <N> <name>   # empty name (role off): does nothing
+"${CLAUDE_SKILL_DIR}/scripts/add-label.sh" <SLUG> <N> <name>   # empty name (role off): does nothing
 ```
 
 It prints `added <name>`, or `missing <name>` and exits 0 when the repo has no such label: carry on and name it in the report (`note: no <name> label in the repo, not set`). The one exception is the enqueue label, where nothing merges without it: `blocked: enqueue label <name> missing`. Never create a label.
