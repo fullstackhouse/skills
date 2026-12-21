@@ -197,19 +197,19 @@ Independent PRs on the release target get no land move: a merge queue already ba
    [Disarm](#disarm) a reused landing PR before any push, whatever `--to` says.
 
    With neither, build a new one in step 3. A combined preview's fix commits are then cherry-picked onto it after the build, and its merge commits are the reference for the same conflicts. When the release target has moved since, three-way merge a resolution in (`git merge-file`) rather than copying it.
-3. **Build:** run `mktemp -d` on its own, then use the path it printed, `<wt>`, literally:
+3. **Build** in this checkout, not a new worktree: Claude Code's sandbox refuses writes to a linked worktree's git folder. Note the branch you are on, and stop with `blocked: uncommitted changes` if `git status --porcelain` prints anything. Then:
    ```bash
    git fetch origin <target> pull/<a>/head pull/<b>/head …
-   git worktree add --no-track -B land/<first> <wt> <existing landing head, else origin/<target>>
-   cd <wt> && "${CLAUDE_SKILL_DIR}/scripts/land-stack.sh" build origin/<target> '#<a>@<head>' '#<b>@<head>' …
+   git switch --no-track -C land/<first> <existing landing head, else origin/<target>>
+   "${CLAUDE_SKILL_DIR}/scripts/land-stack.sh" build origin/<target> '#<a>@<head>' '#<b>@<head>' …
    ```
-   Write each command out in full, as above: no `$(…)`, loops, or variables set from them. Claude Code's sandbox can't check those before they run, so it asks, and a headless run is refused.
+   Write each command out in full, as above: no `$(…)`, loops, or variables set from them. The sandbox can't check those before they run, so it asks, and a headless run is refused. `--no-track` keeps git from writing an upstream to `.git/config`, which the sandbox also refuses.
    - The build merges only the heads no later member contains.
    - Exit 3 means a conflict. Resolve it so that every member and the release target keep doing what they did, `git add` the files, `git commit --no-edit`, and rerun.
    - If it can't be resolved that way, report `blocked: conflict between #<x> and #<y>`.
    - Exit 2 means an unknown or unfetched head: fetch it and rerun.
    - On a reused landing branch, step 4 can fail because a member was dropped or moved since. Then rebuild from `origin/<target>` and, once steps 4–5 pass, push with `--force-with-lease`, after disarming the landing PR.
-4. **Verify:** in `<wt>`, run `"${CLAUDE_SKILL_DIR}/scripts/land-stack.sh" verify origin/<target> <the same members> fix:<sha>…`, passing as `fix:` only the commits this run made in step 5 and the preview fixes it cherry-picked. It fails on a missing member, or on an `extra` commit that is neither a merge nor a listed fix.
+4. **Verify:** on `land/<first>`, run `"${CLAUDE_SKILL_DIR}/scripts/land-stack.sh" verify origin/<target> <the same members> fix:<sha>…`, passing as `fix:` only the commits this run made in step 5 and the preview fixes it cherry-picked. It fails on a missing member, or on an `extra` commit that is neither a merge nor a listed fix.
 5. **Run Phases 1–3 on the landing branch** as on any branch: checks, the confidentiality gate, and the review of its whole diff. The review costs tokens, not CI, and it is the landing PR's review proof. A check that fails only on the combination (a budget, a baseline, a generated file) gets a fix commit; run step 4 again with it.
 6. **Title, body, labels.**
    - **Title:** `"${CLAUDE_SKILL_DIR}/scripts/land-stack.sh" prefix origin/<target> <a> <b> …`, given the members' numbers; it reads their titles itself, so never paste a title into the command line. It prints the highest type among the members, plus `!` if any member is breaking. Add a subject naming what lands. Exit 1 means the repo doesn't use conventional titles; write the title freely.
@@ -217,7 +217,7 @@ Independent PRs on the release target get no land move: a merge queue already ba
    - **Labels:** add them through [references/labels.md](references/labels.md)'s guard, by role. Take the union of the members' labels, minus claim, queue, QA sign-off and other pipeline-state labels. The stricter of two QA or risk labels wins (`needs-qa` over `skip-qa`), and keep one changelog-group label, the one matching the title's type.
 7. **Deliver it.** Run Phases 4–7 on the landing PR: one CI run, and QA (Phase 6c) once on the whole set. Comment on each member: "Landing in #<L> with #<others>." The members stay open, because they hold the review record.
 8. **With `--to <level>`:** run [Deliver to a level](#deliver-to-a-level) on the landing PR. The land click is the owner's click for it.
-9. **On every exit**, remove `<wt>` (`git worktree remove --force <wt>`) and the local `land/<first>` branch.
+9. **On every exit**, switch back to the branch you started on and delete the local `land/<first>` branch.
 
 <a id="after-a-landing-merge"></a>**After a landing merge**, which [Phase 7b](#7b-tracker--close-the-task) runs on every merge path. It is idempotent, so a resumed run repeats it safely:
 1. For each `Lands:` line whose member is still open, check that its head is the `Lands:` head and is contained in the landing PR's merged head (`git merge-base --is-ancestor`). If both hold, close the member with "Landed in #<L> (<merge sha>)." Otherwise leave it open and report `#<m> moved after landing: <sha>`.
