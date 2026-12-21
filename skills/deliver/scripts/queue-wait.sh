@@ -13,7 +13,7 @@
 # Right after a requeue Mergify keeps `dequeued` for ~30 s (observed) while `queued` is already on:
 # that is no dequeue. An empty queued-label (Mergify's queued_label: null) reads `dequeued` alone.
 # A failed label or check read counts as no news; the next poll reads again.
-# Read-only. Exit 2 on a usage or API error.
+# Read-only. Exit 2 on a usage error or a failed PR read.
 set -euo pipefail
 [ $# -ge 4 ] || { echo "usage: queue-wait.sh <mergify|github> <owner/repo> <pr> <head-sha> [seconds] [dequeued-label] [queued-label]" >&2; exit 2; }
 kind=$1 slug=$2 pr=$3 head=$4 budget=${5:-540} dlabel=${6:-dequeued} qlabel=${7-queued}
