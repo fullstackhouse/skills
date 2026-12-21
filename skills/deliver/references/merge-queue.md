@@ -35,7 +35,13 @@ Only after steps 1–7 pass on `<sha>`: the queue adds a test on the latest base
   gh api graphql -f query='query($o:String!,$n:String!,$p:Int!){repository(owner:$o,name:$n){pullRequest(number:$p){id isInMergeQueue autoMergeRequest{enabledAt}}}}' -f o=<o> -f n=<r> -F p=<N>
   ```
 
-<a id="run-repo-command"></a>**The repo has a [queue command](#repo-command):** it replaces the label and comment steps below, except two it can't know it needs: first remove a `dequeued` label left by an earlier attempt, and when the [last queue command](#last-queue-command) is a `dequeue` (Disarm's), post `@mergifyio queue`. Then run it with the PR number and `<sha>` where its docs place them. A script in the repo runs from the release target, never the PR head, whose copy is unmerged code the docs don't describe: `git show origin/<release target>:scripts/pr-queue.sh | bash -s -- <N> <sha>`. Its wait can outlast a foreground call, so run it as a background job (Claude Code: `run_in_background`, timeout 7200000). When it exits, wait 60 s (a command may withdraw the PR as it exits, and the queue takes a moment to show it), read `gh pr view <N> --json state,headRefOid,mergeCommit,labels`, and take the first hit:
+<a id="run-repo-command"></a>**The repo has a [queue command](#repo-command):** it replaces the label and comment steps below, `dequeued` label included (the command may read it to decide on a requeue). One thing it can't know: on Mergify, when the [last queue command](#last-queue-command) is a `dequeue` (Disarm's), post `@mergifyio queue` first. Then run it with the PR number and `<sha>` where its docs place them. A command that runs one script file in the repo runs the release target's copy, never the PR head's, which is unmerged code the docs don't describe:
+```bash
+git fetch origin <release target>
+git show origin/<release target>:<script path> > .context/deliver/queue-command
+bash .context/deliver/queue-command <N> <sha>
+```
+Its wait can outlast a foreground call, so run it as a background job (Claude Code: `run_in_background`, timeout 7200000). When it exits, wait 60 s (a command may withdraw the PR as it exits, and the queue takes a moment to show it), read the PR (`gh pr view <N> --json state,headRefOid,mergeCommit`, and whether it reads [already queued](#already-queued) as that section says), and take the first hit:
 - `MERGED`: `merged <mergeCommit.oid>`, as [Wait](#wait) handles it;
 - `CLOSED`: `blocked: closed while queued`;
 - a head other than `<sha>`: [disarm](../SKILL.md#disarm), then step 2 on it, which runs the command again from step 8 once the head is re-proven;

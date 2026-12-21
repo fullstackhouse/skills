@@ -164,7 +164,7 @@ The repo-agnostic skills (`deliver`, `review-loop`, `upstream-pr`, `bug-hunt`, `
   can't bypass. Unset, candidates are derived from who reviews the repo's merged PRs.
 - **queueCommand** — the repo's own command that queues a PR (and usually waits for its merge),
   called with the PR number and the approved head (e.g. `bash scripts/pr-queue.sh <N> <head>`);
-  a repo script runs from the release target's copy. `deliver` runs it instead of its own enqueue
+  a single repo script runs from the release target's copy. `deliver` runs it instead of its own enqueue
   steps. Set it only when the command is documented somewhere other than the root `AGENTS.md`;
   unset, `deliver` uses the command that file says queues a PR, if any.
 - **Review bypass** — not a profile knob: `reviewBypassAuthors` in the repo's

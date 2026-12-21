@@ -12,7 +12,7 @@
 #   waiting                 still queued when <seconds> ran out; run it again
 # Right after a requeue Mergify keeps `dequeued` for ~30 s (observed) while `queued` is already on:
 # that is no dequeue. An empty queued-label (Mergify's queued_label: null) reads `dequeued` alone.
-# A failed label read counts as no news; the next poll reads again.
+# A failed label or check read counts as no news; the next poll reads again.
 # Read-only. Exit 2 on a usage or API error.
 set -euo pipefail
 [ $# -ge 4 ] || { echo "usage: queue-wait.sh <mergify|github> <owner/repo> <pr> <head-sha> [seconds] [dequeued-label] [queued-label]" >&2; exit 2; }
@@ -41,7 +41,7 @@ while :; do
       echo dequeued; exit 0
     fi
     mq=$(gh api "repos/$slug/commits/$head/check-runs?check_name=Mergify%20Merge%20Queue" \
-      --jq "[.check_runs[] | select(.status == \"completed\" and .completed_at >= \"$since\") | .conclusion][0] // \"\"")
+      --jq "[.check_runs[] | select(.status == \"completed\" and .completed_at >= \"$since\") | .conclusion][0] // \"\"") || mq=
     case $mq in failure|cancelled|timed_out|action_required) echo dequeued; exit 0 ;; esac
   fi
   [ "$(date +%s)" -lt "$end" ] || { echo waiting; exit 0; }
