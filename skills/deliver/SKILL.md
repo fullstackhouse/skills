@@ -479,7 +479,7 @@ Those arguments are deliberate and differ from that skill's standalone defaults:
 
 <a id="minor-batch"></a>**Minors this change creates, or opens to more people, are part of the work.** Fix them in one batch, without asking whether to:
 
-1. **When:** once per PR, after the first Phase 3 pass that converges. Every later pass (the ledger already has a `minor batch` entry), any pass under a Deliver click and any on a landing PR only list their minors, because more fix-rounds are how a scoped change acquires defects it did not have.
+1. **When:** once per PR, after the first Phase 3 pass that converges. Record it in the ledger header as `minor batch: <commit sha, or none>`. Every later pass (the header has that line), any pass under a Deliver click and any on a landing PR only list their minors, because more fix-rounds are how a scoped change acquires defects it did not have.
 2. **Which:** the confirmed minors the loop `left`, plus the out-of-diff ones it handed up whose defect this diff opens to more people. Check each with `git show <BASE_REF>:<file>`: one the base has the same way, for the same people, is not this change's: only list it, with no ask, since a minor old gap is not work you recommend. One with more than one defensible fix stays a judgement call.
 3. **Fix** them in one commit, with a test for each behaviour fix, and mark each ledger entry `fixed — minor batch, commit <sha>`. Then invoke the loop again with the same arguments: it resumes on that commit alone, and its result is Phase 3's result, converged or not. Minors it lists go in the PR body with the nits, never in a follow-up ask.
 
