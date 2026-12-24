@@ -84,7 +84,7 @@ Worked readings: a dev deploy on push, a staging deploy on `workflow_run` of it,
 
 ## Proof
 
-deliver writes no state of its own. Every step is skipped when proof that it already covered this change still holds, and every proof is something that already exists: what this session did, review-loop's state, or GitHub. **This change** means the PR's own diff, keyed on its patch-id, so a rebase that leaves the diff alone keeps every proof:
+deliver writes no state of its own. Every step is skipped when proof that it already covered this change still holds, and every proof is something that already exists: what this session did, review-loop's state, or GitHub. **This change** means the PR's own diff, keyed on its patch-id, so a rebase that leaves the diff alone keeps every proof. (After a [rebase-and-prove](#rebase-and-prove) whose two values were equal, the old head's proofs hold for the new one without this check, which would count a squash-merged parent's changes as part of the old head.)
 
 ```bash
 "${CLAUDE_SKILL_DIR}/scripts/patch-id.sh" origin/<baseRefName> HEAD <proven-sha>   # equal second columns: same change
@@ -258,7 +258,7 @@ Resolve `<SLUG>` as Phase 0 does before step 1; any `gh api` error in this proce
 
 **Release target** means the default branch, or the base from tiers 2–4 of the PR-base list in Project specifics. **Gather Project specifics first:** this procedure uses the `reviewers` knob and the repo's merge-blocking labels.
 
-**Rebase-and-prove `(<from>, <onto>)`.** Step 4 uses this procedure, and so does `walkthrough` to prepare its next part, run in step 3's working copy detached at `<sha>` (`git switch --detach <sha>` first if it is on the PR's branch):
+<a id="rebase-and-prove"></a>**Rebase-and-prove `(<from>, <onto>)`.** Step 4 uses this procedure, run in step 3's working copy detached at `<sha>` (`git switch --detach <sha>` first if it is on the PR's branch):
 1. Run `git fetch origin <onto>`, then `git -c rebase.updateRefs=false rebase --onto origin/<onto> <from>` on the detached HEAD. On a conflict, resolve it so the PR keeps doing what it did, then `git add <files> && GIT_EDITOR=true git rebase --continue`, for each conflicted commit. When it can't be resolved without changing the PR's scope or a decision in the ask, run `git rebase --abort`, report `conflict on rebase` and stop.
 2. In one shell invocation:
    ```bash
@@ -267,6 +267,8 @@ Resolve `<SLUG>` as Phase 0 does before step 1; any `gh api` error in this proce
    NEW=$(git diff --no-color --no-ext-diff --no-textconv --binary origin/<onto> HEAD | git patch-id --verbatim)
    ```
    Both values must be non-empty. `--verbatim` counts whitespace and needs git ≥ 2.39. On any error or an empty value, report `blocked: cannot prove the rebase` and stop. Equal values: the rebased head is approved by the proof. A mismatch (a resolved conflict, or a base that moved under the hunks): apply the [update](#update-after-approval) test, judging each file `<f>` whose `git diff <from> <sha> -- <f>` and `git diff origin/<onto> HEAD -- <f>` differ by `git patch-id --verbatim`. An update is re-proven as that paragraph says, with `origin/<onto>` as `<BASE_REF>`, before step 3; steps 3–4 then retarget and push it. Anything else is `changed since approval`.
+
+   `walkthrough` runs this procedure on a part nobody has approved yet. There the update test only decides whether the part still does what it did: post no FYI comment, since a later run reads it as an approval, and report `changed since approval` to the walkthrough, which asks the owner.
 3. [Disarm](#disarm). Then, if `baseRefName` is not `<onto>`, run `gh pr edit <N> --base <onto>`. If that fails, report `blocked: retarget failed` and stop. Retarget before pushing, so the CI the push triggers runs against the right base.
 4. Push to the named ref, never with a bare refspec: `git push --force-with-lease=refs/heads/<headRefName>:<sha> origin HEAD:refs/heads/<headRefName>`. The lease fails if anyone else pushed. If the push fails, restore the old base when it still exists and differs from `<onto>` (`gh pr edit <N> --base <old baseRefName>`). Then report `changed since approval` if the lease was rejected (`stale info` or `rejected`), otherwise `blocked: push failed: <git message>`, and stop.
 5. Use the pushed head as `<sha>` from here on, and name it in every later report.
@@ -310,7 +312,7 @@ It compares `git patch-id --verbatim` of `git diff <merge-base>..<head>` for eac
    - **`--parent` given:** read the parent with `gh pr view <P> --json state,headRefName,baseRefName,headRefOid,mergeCommit`. Stop with the named report if any check fails:
      - the parent is not `MERGED`: `blocked-on-parent-PR #<P>`. A parent closed as landed counts as merged: when a `MERGED` PR's `Lands:` line names `#<P>` at a head that contains `<psha>`, use that PR as `<P>` from here on, keeping `<psha>`;
      - its `baseRefName` is not a release target: `blocked: base is not a release target`;
-     - `<psha>` is neither the parent's `headRefOid` nor an ancestor of it: `blocked: parent head mismatch`. The train stacks one level deep and this procedure never rebases a PR that has children, only merges its base in, so a later parent head is an update the parent's own delivery re-proved, and the child still rebases from `<psha>`;
+     - `<psha>` is neither the parent's `headRefOid` nor an ancestor of it: `blocked: parent head mismatch`. The train stacks one level deep and this procedure never rebases a PR that has children, only merges its base in (`walkthrough` does rebase one, and then rebases its child itself), so a later parent head is an update the parent's own delivery re-proved, and the child still rebases from `<psha>`;
      - the child's `baseRefName` is neither the parent's `headRefName` nor the parent's `baseRefName`: `blocked: not stacked on #<P>`;
      - `git fetch origin <base>` fails, or the parent's `mergeCommit.oid` is not an ancestor of `origin/<base>`: `blocked: parent not on <base>`. Here `<base>` is the parent's `baseRefName`.
 
