@@ -258,7 +258,7 @@ Resolve `<SLUG>` as Phase 0 does before step 1; any `gh api` error in this proce
 
 **Release target** means the default branch, or the base from tiers 2–4 of the PR-base list in Project specifics. **Gather Project specifics first:** this procedure uses the `reviewers` knob and the repo's merge-blocking labels.
 
-**Rebase-and-prove `(<from>, <onto>)`.** Step 4 uses this procedure, run in step 3's working copy detached at `<sha>` (`git switch --detach <sha>` first if it is on the PR's branch):
+**Rebase-and-prove `(<from>, <onto>)`.** Step 4 uses this procedure, and so does `walkthrough` to prepare its next part, run in step 3's working copy detached at `<sha>` (`git switch --detach <sha>` first if it is on the PR's branch):
 1. Run `git fetch origin <onto>`, then `git -c rebase.updateRefs=false rebase --onto origin/<onto> <from>` on the detached HEAD. On a conflict, resolve it so the PR keeps doing what it did, then `git add <files> && GIT_EDITOR=true git rebase --continue`, for each conflicted commit. When it can't be resolved without changing the PR's scope or a decision in the ask, run `git rebase --abort`, report `conflict on rebase` and stop.
 2. In one shell invocation:
    ```bash
@@ -533,7 +533,7 @@ Everything in that section is published text and passes the Phase 2b gate first:
 
 Save the PR number to `.context/deliver/pr-number`.
 
-**An existing PR's base is not yours to change.** If its `baseRefName` differs from `<BASE_REF>` — a stack re-run after the parent landed and the forge retargeted the child, or a `--base` that disagrees with what is on record — report the mismatch and continue against the base the PR already has. Retargeting silently changes what every approval and every review comment on that PR applied to; only a human may decide that. (Deliver to a level's rebase-and-prove and the retarget [after a landing merge](#after-a-landing-merge) are the exceptions: the owner's approval covers them.)
+**An existing PR's base is not yours to change.** If its `baseRefName` differs from `<BASE_REF>` — a stack re-run after the parent landed and the forge retargeted the child, or a `--base` that disagrees with what is on record — report the mismatch and continue against the base the PR already has. Retargeting silently changes what every approval and every review comment on that PR applied to; only a human may decide that. (Deliver to a level's rebase-and-prove, which `walkthrough` also runs between parts, and the retarget [after a landing merge](#after-a-landing-merge) are the exceptions: the owner's approval covers them.)
 
 ### 5b. Tracker — the work is now up for review
 
@@ -650,7 +650,7 @@ This phase never merges. It decides whether the PR is `ready` and hands the deci
 
   The short-circuit is load-bearing, not an optimisation: `--head` matches on branch *name* and includes cross-repository PRs, so one open fork PR whose head branch is called `main` would otherwise mark **every** PR in the repo as stacked.
 
-  A hit means the base is itself an open PR waiting to land. Merging into it folds this work into that PR, enlarging a diff someone is mid-review on, and ships nothing. Never retarget the base yourself. (Deliver to a level's rebase-and-prove and the retarget [after a landing merge](#after-a-landing-merge) are the exceptions: the owner's approval covers them.) On a `--base` run this hit is the designed outcome, not an accident: a stack merges bottom-up. Report it as `blocked-on-parent-PR` with the parent's number — a healthy stack waiting its turn, not a failure — and still list the moves: the [land move](#land-a-stack-as-one-pr) first, then Deliver moves that carry `--parent`, whose click waits for the parent to land. AND
+  A hit means the base is itself an open PR waiting to land. Merging into it folds this work into that PR, enlarging a diff someone is mid-review on, and ships nothing. Never retarget the base yourself. (Deliver to a level's rebase-and-prove, which `walkthrough` also runs between parts, and the retarget [after a landing merge](#after-a-landing-merge) are the exceptions: the owner's approval covers them.) On a `--base` run this hit is the designed outcome, not an accident: a stack merges bottom-up. Report it as `blocked-on-parent-PR` with the parent's number — a healthy stack waiting its turn, not a failure — and still list the moves: the [land move](#land-a-stack-as-one-pr) first, then Deliver moves that carry `--parent`, whose click waits for the parent to land. AND
 - **QA evidence is on the head** when the PR carries `needs-qa` in a repo whose `qaGate` is true, or Phase 6c found the change needs QA ([Proof](#proof)). Without it, report what Phase 6c named: `blocked: needs QA evidence — <blocker>`, or `blocked: QA failed — <what is left>`. AND
 - All CI checks on the PR are green (`gh pr checks <N>` — wait for them as **Waiting on CI** says, and resolve any `[FAIL]` against the head commit's check-runs per Phase 6 before calling it red), AND
 - **The remote carries what you reviewed and fixed:**
