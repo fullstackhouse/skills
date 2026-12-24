@@ -103,15 +103,23 @@ is settled.
 
 - **Land:** run the chosen `deliver` instruction. Settled when the PR has reached the chosen level.
   When it stops short, fix what `deliver` can fix, then update the same ask at the new head. When
-  only the owner or a reviewer can clear it, say so in that ask, with park beside it.
+  only the owner or a reviewer can clear it, say so in that ask, with park beside it. A review
+  move settles nothing: request the review and keep the ask, now waiting on that person. Merged,
+  but a later level failed: the part counts as landed, and the failed level goes to the owner as
+  its own problem.
 - **Change:** a part that [could not be moved](#move-a-part) is moved first, with this change as
-  its rework. For any other part:
+  its rework: the owner asked for it, so resolving a conflict or changing the part's scope that way
+  is allowed wherever *Rebase-and-prove* would stop for it, whatever its size, and the part is
+  always re-proven before the push. For any other part:
   1. `git fetch origin`. Stop on uncommitted changes, or on commits in `origin/<branch>..<branch>`
      that are neither this change, from an interrupted run, nor old copies from before a rebase.
      Continue from this change's own commits; ask about any others.
-  2. Otherwise start from the remote branch, `git switch -C <branch> origin/<branch>`, because an
-     earlier rebase moved only that one. If another worktree holds the branch, work there.
-  3. Commit the change, bring the local copy of the PR's base up to date with the remote, and run
+  2. Otherwise start from the remote branch, `git switch --no-track -C <branch> origin/<branch>`,
+     because an earlier rebase moved only that one. If another worktree holds the branch, work
+     there. Check that you are on it before committing.
+  3. Commit the change. Make the local base match the remote (`git branch -f <base> origin/<base>`,
+     or `git reset --keep origin/<base>` in the worktree that holds it; ask if it has commits of
+     its own), since `deliver` diffs against it. Then run
      `deliver --base <the PR's current base>` from the branch. Not `--pr`: it works on the pushed
      head and would prove the old code.
 
@@ -144,22 +152,25 @@ Then brief it: back to step 3. While CI runs, the state is "working, nothing nee
 The only way a part changes its base here. Set up as step 3 of `deliver`'s
 *Deliver to a level* says, with `<sha>` = the part's current head, and switch back on every exit.
 Then run its *Rebase-and-prove* with `<from>` = the part's **built on** commit and `<onto>` = the
-release target. Between that procedure's step 2 (compare) and step 3 (retarget and push):
+release target, or the parent's branch when "land the rest" says so. Between that procedure's
+step 2 (compare) and step 3 (retarget and push), ask whether the code under the part is still the
+code it was proven on:
 
-- **The parent landed:** nothing extra. Equal values keep the old proofs.
-- **The parent was dropped or parked:** its code is gone from under this part, so no earlier proof
-  counts, even when the diff is identical. Run `deliver`'s Phases 2, 2b and 3 on the rebased head,
-  with the release target as the base. If something fails because the parent's code is missing, the
-  part did need it: rework it only if the fix is small, then run the three phases again. QA, where
-  the repo gates on it, is redone after the push.
+- **Yes:** every part below it, down to the release target, landed exactly as this part contained
+  it. Equal values keep the old proofs.
+- **No:** any part below it was dropped, parked or changed since. No earlier proof counts, even
+  when this part's own diff is identical. Run `deliver`'s Phases 2, 2b and 3 on the rebased head,
+  with `<onto>` as the base. If something fails because dropped or parked code is missing, the part
+  did need it: rework it only if the fix is small, then run the three phases again. QA, where the
+  repo gates on it, is redone after the push.
 
-Then retarget and push, and record the new base and head, with **built on** = the commit it now
-sits on.
+Write down which it was and why. Then retarget and push, and record the new base and head, with
+**built on** = the commit it now sits on.
 
-**It could not be moved** when any of this stops, whatever the reason: nothing is pushed, and the
-part keeps its old base, head and **built on**. Brief it as it is, without a land answer, saying
-what stopped it and what landing it would take. If nothing is left of the part after the rebase,
-recommend dropping it.
+**It could not be moved** when any of this stops, whatever the reason. Its **built on** stays the
+same; read its base and head from the PR again, since the forge may have retargeted it. Brief it as
+it is, without a land answer, saying what stopped it and what landing it would take. If nothing is
+left of the part after the rebase, recommend dropping it.
 
 ## 6. Done
 
