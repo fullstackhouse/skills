@@ -46,7 +46,7 @@ Resolve the input into a concrete item list. For each item, read its source and 
 Build the dependency graph: item B depends on item A when B reads something A creates, edits the same surface in a way that would conflict, or is meaningless until A lands.
 
 - **A graph, not a chain.** Independent roots each start their own stack off the base branch; only real dependencies produce a stacked base. Do not serialise items that have no reason to be serialised — a needlessly deep stack means a needlessly deep rebase when one link is rejected.
-- Order within a chain: the item everything else depends on goes first.
+- Order within a chain: the item everything else depends on goes first. Put the item the owner is most likely to reject as late as the dependencies allow, or on its own chain, so rejecting it doesn't force rework on the others.
 - **Preflight the base branch.** Every chain sits on it, so if it is red the whole night is blocked on the first item's checks. Query the base **by name** — a bare `gh pr checks` reports on the current branch's PR, which is a different question:
 
   ```bash
@@ -57,13 +57,15 @@ Build the dependency graph: item B depends on item A when B reads something A cr
 
 ### 3. The plan round — the last interaction
 
-Present, in one message: the items, their classification, the graph and resulting stack order, the preflight result, and — batched into a single list — **every open question from every item**. This is the only round; the questions from item 6 are asked now, not six hours from now.
+**The whole, in plain words, comes first.** Open with a summary someone who hasn't read the specs can follow: what will be different for a person when all of it lands, how it works end to end (one diagram; `explain`'s Short is the format), why each item is needed, and what is left out. The owner confirms this summary, not only the list. A night built on a design its owner hasn't understood gets thrown away in the morning, however green its PRs are.
+
+Then present, in the same message: the items, their classification, the graph and resulting stack order, the preflight result, and — batched into a single list — **every open question from every item**. This is the only round; the questions from item 6 are asked now, not six hours from now.
 
 For each answer the user gives, write it back into the item's source artifact as a dated resolution (the repo's own spec/ticket conventions), so it survives the run, ships with the PR, and is reviewable later. An answer that lives only in this conversation is lost the moment the session ends.
 
 For any question the user skips or cannot settle: **pick the reasonable default and record the assumption** — in the artifact and, later, in the PR body, as *assumed X, because Y*. Nothing blocks the run and nothing is silently guessed. This is `kickoff`'s existing rule, widened from one item to the whole list.
 
-Then get an explicit go. After that message, do not ask anything again.
+Then get an explicit go **that covers the summary**. One reply can confirm both. A question about how it works is not a go: answer it, fix the summary if it was wrong, and ask again. A summary of the same scope that the owner already confirmed counts; link it instead of asking twice. Without a confirmed summary the run does not start. After the go, do not ask anything again.
 
 ### 4. The run
 
@@ -85,6 +87,7 @@ The deliverable is a stack the user can act on in the order it was built:
 
 - **The stack, in merge order**, per chain: item → PR URL → base → state (ready-for-review / blocked-on-parent-PR / awaiting-CI / stopped, with why). A stack the owner reviews together lands as **one PR** (`deliver`'s land move: one CI run instead of one per member). Each member's Next moves were written before the members above it existed, so once a stack is built, run `deliver --pr <N>` again on each of its members: that refreshes their land moves to cover the whole stack. If they land members one at a time instead, they merge **bottom-up**, and **merging a parent must delete its branch** — the forge retargets a child only when the parent's branch is gone. `deliver` deletes it on merge, and a child's Deliver click (its buttons carry `--parent`) retargets and rebases the child onto the new base and proves its patch unchanged, so the user does neither by hand.
 - **Next moves** (outside track mode, which folds them into the train). Each ready PR ends with the Next moves `deliver` wrote for it, one move per level the repo deploys to; they replace any merge offer of this skill's own.
+- **Walk through it instead.** When two or more PRs are ready, offer `/walkthrough <PR numbers, in merge order>` next to the land move for the whole stack. Recommend it when the run made product decisions the owner hasn't seen; recommend landing together when the items were all decided and mechanical.
 - **Every assumption made while they were asleep**, per item, with the reasoning — this is the first thing they should review, ahead of any diff.
 - **Where each chain stopped**, and what unblocking it needs.
 - **Follow-ups discovered and deliberately not done.**
@@ -93,7 +96,7 @@ The deliverable is a stack the user can act on in the order it was built:
 
 For a goal rather than a list: "migrate every remaining screen onto the shared layer", "finish this track". Its questions surface only during the work, one per unit, so a plan round up front catches few of them, and asking as they appear turns the owner into the scheduler. Track mode finds them in one pass at night and asks them in one sitting in the morning.
 
-**Plan round (evening).** This is track mode's Phase 3: agree the goal, what is out of scope, what the run may decide alone, and the latest time the morning packet may arrive (a deadline, not a start time: see T4). Run Phase 2's base-branch preflight here. Get an explicit go; after it, rule 3 applies.
+**Plan round (evening).** This is track mode's Phase 3: agree the goal, what is out of scope, what the run may decide alone, and the latest time the morning packet may arrive (a deadline, not a start time: see T4). Run Phase 2's base-branch preflight here. The plain-words summary and its confirmation from Phase 3 apply here too, with the goal in place of the items. Get an explicit go; after it, rule 3 applies.
 
 **The item** is one unit of the goal (a screen, a module), or one change to shared code. Every unit the scout finds inside the agreed goal, and every shared-code change T2 keeps for them, is on the list, so rule 7 does not apply to them; anything outside the goal is a follow-up.
 
@@ -135,6 +138,8 @@ Ask at night only about security, data loss or a broken base branch, and do not 
 One message, with one ask per root decision, root question first. An ask is the harness's native ask where one exists; otherwise it is a numbered decision in the message. Each carries a recommendation, a confidence level (high, medium or low), the caller's code before and after, and screenshots for UI changes (from a local run when previews are down). Keep it answerable in one sitting, about 10 decisions. Fold PRs that share a root into one ask, and list the rest as parked, each with what would reopen it.
 
 Add **one Next moves block for the train**, instead of a merge offer, in the same shape as `deliver`'s. It lists every ready Build PR, each with its evidence, its PR number, its **current head SHA** and the levels `deliver` read for it, and supersedes those PRs' own Next moves (say so, so each PR still has one current list). Assume-and-show PRs, and the units stacked on them, join only after their root decision is approved, as a new train block listing them bottom-up; each stacked unit also carries its parent's PR number and head SHA; a rejected root's PRs are listed for the owner to close. This skill merges nothing. The block has one move per level the listed PRs share, as `deliver` builds them (a PR whose levels differ gets its own line). Choosing a move asks the agent to run, for each independent PR in order, `deliver --pr <N> --to <level>`, and for each stack, one `deliver --land <members, parents first> --to <level>`: its members land as one PR (see `deliver`'s *Land a stack as one PR*), and a member that cannot land is dropped with its descendants while the rest land, as rule 6 says. The move's instruction embeds that ordered list with every head. The heads this session listed are the approved ones. If a PR does not deliver, its stacked children are skipped and every independent PR continues (rule 6). In a repo that requires up-to-date branches, each merge leaves the later PRs behind their base; `deliver` merges the base in, resolves any conflict, and goes on once the update is re-proven on the new head (a base update, announced in an FYI comment on the PR); through a merge queue it updates only a conflicting branch, since the queue tests each PR on the base it lands on. A PR whose update changed its own scope or a decision in the ask reports `changed since approval`, and one whose conflict can't be resolved without that reports `blocked: conflict with base` or `conflict on rebase`; those go into **one follow-up block**: a new train at the updated heads, and the decision each unresolved conflict needs. Nothing is delivered whose scope the owner has not seen. The agent reports each PR's outcome.
+
+Next to the train, offer `/walkthrough <the train's PR numbers, in order>` for an owner who wants to go through them one at a time; choosing it replaces the train.
 
 End with the night log. For stacked children, the train does the retarget and rebase from Phase 5's stack notes, so the owner does not repeat them by hand, also after a parent needed a base update first.
 
