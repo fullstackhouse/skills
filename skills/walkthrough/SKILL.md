@@ -94,21 +94,22 @@ otherwise the next part follows in the same turn.
 **When the owner loses patience**, stop going part by part. "Just do the rest" is "accept the rest",
 but if you recommended anything other than accept for a part left, ask about that one first. On a
 complaint alone ("why are you asking me this?"), put what is left into one short ask: the list
-from step 2, with your recommendations.
+from step 2, with your recommendation on every part. Its answers are "Do what you recommend" (each
+part gets the answer listed beside it), "Accept the rest", or naming the parts to treat differently.
 
 ## 4. Carry it all out, once
 
 After the last part, or on "accept the rest" (which accepts every part of the last list not
-answered yet; plumbing that moved since that list is named and confirmed before it goes in). Each kind
-of work goes through the skill or process that owns it; for PRs, repairs included, that is
+answered yet; plumbing that moved since that list is named and confirmed before it goes in).
+Each kind of work goes through the skill or process that owns it; for PRs, repairs included, that is
 `deliver` (`--restack-from`, then `--land` or `--pr`).
 
 1. **Drop** what was dropped, in a way that can be undone.
 2. **Finish the changes, and repair the accepted parts** that stood on something dropped, parked or
    changed. Leave parked parts as they are.
 3. **Ask again** about each part the owner asked to change and hasn't accepted since, and each accepted
-   part that changed in substance from what was listed or no longer holds: one at a time, leading with what changed. Run 1–3 again for any
-   answer that isn't accept.
+   part that changed in substance from what was listed or no longer holds: one at a time,
+   leading with what changed. Run 1–3 again for any answer that isn't accept.
 4. **Put in what was accepted**, together where the project allows it. For a plan or spec that is
    the document itself, then `kickoff` or `overnight` for the accepted parts only, if accepting
    meant building.
@@ -118,5 +119,7 @@ reason the next reader needs ("dropped, because nobody uses X") goes through `do
 
 **Unattended:** write the whole and every briefing to one file. Ask nothing, carry out nothing.
 
-**Hard rule:** nothing goes in unless the owner accepted that part, in its own ask or with "accept the
-rest". Nothing goes away or changes without their answer on that part, or on one it needs. If a part changed in substance after they accepted it, ask again.
+**Hard rule:** nothing goes in unless the owner accepted that part: in its own ask, with "accept the
+rest", in the one short ask that lists it as accept, or in an earlier sign-off that covered putting
+this version in. Nothing goes away or changes without their answer on that part, or on one it needs.
+If a part changed in substance after they accepted it, ask again.
