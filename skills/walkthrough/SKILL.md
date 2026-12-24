@@ -23,9 +23,10 @@ spec's PRs; with nothing named, this session's open PRs. Never add someone else'
 Read each PR's state, base, head and body, and note:
 
 - **Built on:** the parent PR and the exact parent head this branch contains
-  (`git merge-base <part head> <parent head>`). Step 5 rebases from this commit. Never update it
-  when the parent moves, and never recompute it later: once the parent is rebased, `merge-base`
-  gives an older commit, and the parent's changes leak into this part.
+  (`git merge-base <part head> <parent head>`). Every rebase of this part starts from this commit.
+  Don't update it when the parent moves, and don't recompute it: once the parent is rebased,
+  `merge-base` gives an older commit, and the parent's changes leak into this part. Only a rebase
+  of this part itself changes it ([Move a part](#move-a-part)).
 - **Needs:** which later parts use what this one adds, read from the code. Being stacked on a PR
   is not the same as needing it.
 - **Ready or not:** whether `deliver`'s Next moves call it `ready`, or waiting only on its parent.
@@ -36,7 +37,7 @@ Read each PR's state, base, head and body, and note:
 chains, take the one whose first part is most likely to be dropped or changed: that answer can
 save the owner the rest.
 
-Keep the list, the heads and every answer in `<runs>/walkthrough/<first PR number>.md`, where
+Keep the list, the heads and every answer in `<runs>/walkthrough/<owner>-<repo>-<first PR number>.md`, where
 `<runs>` is `paths.runs` from `.ai/agentic.config.json`, else `.context/` if it exists, else
 `/tmp/`. Never commit it. A walkthrough outlives a session's context: on resuming, read this file
 and the PRs' live state before saying anything.
@@ -85,7 +86,8 @@ Otherwise end the message with the four answers, lettered.
 
 - **Land** — one answer per level in `deliver`'s Deliver moves for this PR, with the instruction
   copied exactly, head included. Where the repo delivers through its own skills, use that
-  pipeline's instruction instead. Offer no land move for several parts here.
+  pipeline's instruction instead. If `deliver` lists review moves, offer those too, so the owner
+  picks who gets paged. Offer no land move for several parts here.
 - **Change** — the owner says what.
 - **Drop** — name the later parts that go with it.
 - **Park** — keep the PR open and move on. Name what would reopen it.
@@ -100,38 +102,64 @@ briefing's main reason, marked as yours, and don't ask for one. Close the part's
 is settled.
 
 - **Land:** run the chosen `deliver` instruction. Settled when the PR has reached the chosen level.
-  If `deliver` stops on something only the owner or a reviewer can clear, say so in the same ask,
-  and offer park beside it.
-- **Change:** start from the remote branch (`git fetch origin`, then
-  `git switch -C <branch> origin/<branch>`), because an earlier rebase moved only that one. Commit
-  the change and run `deliver --base <the PR's current base>` from the branch. Not `--pr`: it works
-  on the pushed head and would prove the old code. Then update the same ask to the new head and
-  reopen it, leading with what changed. Settled only by a later land, drop or park.
+  When it stops short, fix what `deliver` can fix, then update the same ask at the new head. When
+  only the owner or a reviewer can clear it, say so in that ask, with park beside it.
+- **Change:** a part that [could not be moved](#move-a-part) is moved first, with this change as
+  its rework. For any other part:
+  1. `git fetch origin`. Stop on uncommitted changes, or on commits in `origin/<branch>..<branch>`
+     that are neither this change, from an interrupted run, nor old copies from before a rebase.
+     Continue from this change's own commits; ask about any others.
+  2. Otherwise start from the remote branch, `git switch -C <branch> origin/<branch>`, because an
+     earlier rebase moved only that one. If another worktree holds the branch, work there.
+  3. Commit the change, bring the local copy of the PR's base up to date with the remote, and run
+     `deliver --base <the PR's current base>` from the branch. Not `--pr`: it works on the pushed
+     head and would prove the old code.
+
+  Then update the same ask to the new head and reopen it, leading with what changed. Settled only
+  by a later land, drop or park.
 - **Drop:** close the PR with the comment "Dropped by the owner in a walkthrough." and keep its
   branch: the PR can then be reopened, and children still based on it stay open. Later parts that
   need it, which the ask named, are closed the same way. Settled when closed.
 - **Park:** leave the PR open. Later parts that need it are parked too. Settled at once.
 
+**Withdraw an earlier land click first.** Before a change, drop or park, run `deliver`'s *Disarm* on
+the PR if land was ever clicked on it, and record that click as withdrawn. A queued or
+auto-merging PR would otherwise still merge after the owner said no.
+
 ### Prepare the next part
 
-1. **Rebase it** when it was stacked on a part that is now settled, whichever way. Run `deliver`'s
-   *Rebase-and-prove* with `<from>` = its **built on** commit from step 1 and `<onto>` = the
-   release target. Skip it if the land already rebased this part. Record the new base and head.
-   - A child of a **dropped or parked** part must work without it. Run the local checks
-     (`deliver`'s Phase 2) after that procedure's step 2, before its step 3 retargets and pushes.
-     A conflict or failure that comes from the missing code means the part did need its parent:
-     rework it only if the fix is small. Otherwise stop there, with nothing pushed.
-   - When the rebase stops, for that reason or because it would change what the part does, the part
-     keeps its old base and head. Brief it there without a land answer, saying what landing it
-     would take.
+1. **Move it** when the part it is stacked on is settled ([below](#move-a-part)), unless the land
+   already rebased it.
 2. **Re-check it:** `deliver --pr <M>` proves `ready` on the new head (local checks, review, CI,
    QA where the repo gates on it) and gives the current moves.
 3. **Re-read the rest** against the answer. Does a later part still make sense, does its reason
-   still hold, does the order? Update the list and say in one line what changed. Rebase the parts
+   still hold, does the order? Update the list and say in one line what changed. Move the parts
    after the next one only at their own turn: rebasing the whole stack after every answer costs a
    CI run per part each time.
 
 Then brief it: back to step 3. While CI runs, the state is "working, nothing needed from you".
+
+### Move a part
+
+The only way a part changes its base here. Set up as step 3 of `deliver`'s
+*Deliver to a level* says, with `<sha>` = the part's current head, and switch back on every exit.
+Then run its *Rebase-and-prove* with `<from>` = the part's **built on** commit and `<onto>` = the
+release target. Between that procedure's step 2 (compare) and step 3 (retarget and push):
+
+- **The parent landed:** nothing extra. Equal values keep the old proofs.
+- **The parent was dropped or parked:** its code is gone from under this part, so no earlier proof
+  counts, even when the diff is identical. Run `deliver`'s Phases 2, 2b and 3 on the rebased head,
+  with the release target as the base. If something fails because the parent's code is missing, the
+  part did need it: rework it only if the fix is small, then run the three phases again. QA, where
+  the repo gates on it, is redone after the push.
+
+Then retarget and push, and record the new base and head, with **built on** = the commit it now
+sits on.
+
+**It could not be moved** when any of this stops, whatever the reason: nothing is pushed, and the
+part keeps its old base, head and **built on**. Brief it as it is, without a land answer, saying
+what stopped it and what landing it would take. If nothing is left of the part after the rebase,
+recommend dropping it.
 
 ## 6. Done
 
@@ -139,12 +167,18 @@ When every part is settled, or the owner stops, close with one table: part, answ
 it is now. Under it: parked parts with what reopens them, and follow-ups that came up and were not
 built.
 
-- **"Land the rest"** covers the parts not settled yet; parked ones stay parked, and say so. One
-  part left: point to the land answer on its open ask. Several: first rebase each child that no
-  longer contains its parent's head, parents first, from its **built on** commit onto the parent's
-  branch (the release target when the parent is settled), and run `deliver --pr <N>` on it. Then
-  replace the open ask with one that lists `deliver`'s land move per stack and its Deliver move per
-  independent part. Its click lands them all.
+- **"Land the rest"** covers the parts not settled yet. Dropped and parked parts stay as they are:
+  say so. One part left: point to the land answer on its open ask. Several, parents first:
+  1. [Move](#move-a-part) every part whose parent is settled. One that can't be moved stays out,
+     with the parts stacked on it.
+  2. A part whose parent is also landing but which no longer contains that parent's head: move it
+     the same way, with `<onto>` = the parent's branch.
+  3. Run `deliver --pr <N>` on each part moved, then replace the open ask with one that lists
+     `deliver`'s land move per stack and its Deliver move per independent part. Check that every PR
+     in it is one of these parts: a land move follows the stack, and could otherwise take a parked
+     parent along. Its click lands them all.
+- **The owner stops early:** list each part whose parent was rebased or settled as "needs a rebase
+  from `<built on>`", so whoever continues doesn't have to work it out.
 - When a reason will matter to the next reader ("dropped, because nobody uses X"), run `document`
   to put it in the spec or decision record. An answer that lives only in the chat gets rebuilt.
 
@@ -155,7 +189,7 @@ nothing, and say so.
 
 1. **One open ask at a time.** Not six with a suggested order.
 2. **Nothing lands, closes or changes without the owner's answer on that part.** Starting the
-   walkthrough approves two things: the rebases in step 5, and the fixes `deliver` needs to get a
+   walkthrough approves two things: moving parts as step 5 says, and the fixes `deliver` needs to get a
    part to `ready`. The briefing names every such fix.
 3. **Never past `deliver`.** No merge, force-push or retarget outside its procedures; its hard
    stops hold here too.
