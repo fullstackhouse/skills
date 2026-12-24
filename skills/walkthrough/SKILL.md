@@ -26,14 +26,15 @@ Read all of it and draft every briefing before showing the first.
   changed, since that answer can save the owner the rest.
 - Withdraw your own open asks about these parts, so each has one place to be answered.
 
-Keep the parts, the version of each one shown, and the answers in an uncommitted run file, and
-reread it when resuming.
+Keep the parts, the version of each one shown, and the answers in an uncommitted run file
+(`.context/walkthrough/`, where the repo has `.context/`), and reread it when resuming.
 
 ## 2. Show the whole, once
 
 What all the parts do together for a person, one before/after diagram, and the numbered list, one
-line each with what accepting it sets off. Say when that happens, and that the owner can say
-"accept the rest" at any point. Part 1 follows in the same turn.
+line each: its version, what accepting it sets off, and your recommendation when it isn't accept.
+Say when that happens, and that the owner can say "accept the rest" at any point: it covers what
+this list names. Part 1 follows in the same turn.
 
 ## 3. One part, one open ask
 
@@ -58,20 +59,21 @@ Put it in one ask (the host's asks tool, else lettered answers) and end the turn
 On an answer, record it and show the next part in the same turn. A question is not an answer:
 reply, and leave the ask open. When an answer changes what a later part is for, say so in that
 part's briefing. A requested change can start in the background if it doesn't touch what the
-owner is looking at; so can a part they want out right away.
+owner is looking at; so can an accepted part they want shipped right away.
 
 ## 4. Carry it all out, once
 
 After the last part, or on "accept the rest" (which accepts every part not answered yet):
 
 1. **Drop** what was dropped, in a way that can be undone.
-2. **Finish the changes** and ask about each changed part again, one at a time, leading with what
+2. **Finish the changes, and repair the accepted parts** that stood on something dropped, parked or
    changed.
-3. **Repair the parts that stood on something dropped, parked or changed**, and check that they
-   still hold without it. One that doesn't goes back to the owner, with what it would take.
+3. **Ask again, once,** about each part that changed in substance or no longer holds, one at a
+   time, leading with what changed. Leave parked parts as they are.
 4. **Put in what was accepted**, together where the project allows it, through the skill or process
    that owns that kind of work. For PRs that is `deliver`, which restacks and lands them; for a
-   plan or spec, the document itself, then `kickoff` or `overnight` if accepting meant building.
+   plan or spec, the document itself, then `kickoff` or `overnight` for
+   the accepted parts only, if accepting meant building.
 
 Close with one table: part, answer, reason, where it is now, and what reopens each parked part. A
 reason the next reader needs ("dropped, because nobody uses X") goes through `document`.
