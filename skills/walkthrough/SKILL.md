@@ -117,13 +117,14 @@ is settled.
   2. Otherwise start from the remote branch, `git switch --no-track -C <branch> origin/<branch>`,
      because an earlier rebase moved only that one. If another worktree holds the branch, work
      there. Check that you are on it before committing.
-  3. Commit the change. Make the local base match the remote (`git branch -f <base> origin/<base>`,
+  3. Commit the change. Make the local base match the remote (`git branch -f --no-track <base> origin/<base>`,
      or `git reset --keep origin/<base>` in the worktree that holds it; ask if it has commits of
      its own), since `deliver` diffs against it. Then run
      `deliver --base <the PR's current base>` from the branch. Not `--pr`: it works on the pushed
      head and would prove the old code.
 
-  Then update the same ask to the new head and reopen it, leading with what changed. Settled only
+  Either way, take the moves from `deliver`'s result (for a moved part, run `deliver --pr <N>` after
+  the push), then update the same ask to the new head and reopen it, leading with what changed. Settled only
   by a later land, drop or park.
 - **Drop:** close the PR with the comment "Dropped by the owner in a walkthrough." and keep its
   branch: the PR can then be reopened, and children still based on it stay open. Later parts that
@@ -156,18 +157,20 @@ release target, or the parent's branch when "land the rest" says so. Between tha
 step 2 (compare) and step 3 (retarget and push), ask whether the code under the part is still the
 code it was proven on:
 
-- **Yes:** every part below it, down to the release target, landed exactly as this part contained
-  it. Equal values keep the old proofs.
-- **No:** any part below it was dropped, parked or changed since. No earlier proof counts, even
+- **Yes:** every part below it either landed or is still in `<onto>`, and that part's own diff has
+  the patch-id it had when this part was built on it. Equal values keep the old proofs.
+- **No:** anything else, such as a part below it that was dropped, parked or changed since. No earlier proof counts, even
   when this part's own diff is identical. Run `deliver`'s Phases 2, 2b and 3 on the rebased head,
-  with `<onto>` as the base. If something fails because dropped or parked code is missing, the part
+  with `origin/<onto>` as `<BASE_REF>`. If something fails because dropped or parked code is missing, the part
   did need it: rework it only if the fix is small, then run the three phases again. QA, where the
   repo gates on it, is redone after the push.
 
 Write down which it was and why. Then retarget and push, and record the new base and head, with
 **built on** = the commit it now sits on.
 
-**It could not be moved** when any of this stops, whatever the reason. Its **built on** stays the
+**It could not be moved** when any of this stops, whatever the reason. If the detached head carries
+new work (a rework, a resolved conflict), keep it on a local branch named in the run file before
+switching back, and continue from it next time. Its **built on** stays the
 same; read its base and head from the PR again, since the forge may have retargeted it. Brief it as
 it is, without a land answer, saying what stopped it and what landing it would take. If nothing is
 left of the part after the rebase, recommend dropping it.

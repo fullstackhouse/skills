@@ -84,7 +84,7 @@ Worked readings: a dev deploy on push, a staging deploy on `workflow_run` of it,
 
 ## Proof
 
-deliver writes no state of its own. Every step is skipped when proof that it already covered this change still holds, and every proof is something that already exists: what this session did, review-loop's state, or GitHub. **This change** means the PR's own diff, keyed on its patch-id, so a rebase that leaves the diff alone keeps every proof. (After a [rebase-and-prove](#rebase-and-prove) onto a base that contains everything the old head was stacked on, exactly as it was, equal values there keep the old head's proofs without this check, which would count a squash-merged parent's changes as part of the old head. When anything under it was dropped or changed instead, no proof carries over: the code it was proven on is gone.)
+deliver writes no state of its own. Every step is skipped when proof that it already covered this change still holds, and every proof is something that already exists: what this session did, review-loop's state, or GitHub. **This change** means the PR's own diff, keyed on its patch-id, so a rebase that leaves the diff alone keeps every proof. (After a [rebase-and-prove](#rebase-and-prove) onto a base that contains every PR the old head was stacked on, each with its own diff unchanged, equal values there keep the old head's proofs without this check, which would count a squash-merged parent's changes as part of the old head. When anything under it was dropped or changed instead, no proof carries over: the code it was proven on is gone.)
 
 ```bash
 "${CLAUDE_SKILL_DIR}/scripts/patch-id.sh" origin/<baseRefName> HEAD <proven-sha>   # equal second columns: same change
