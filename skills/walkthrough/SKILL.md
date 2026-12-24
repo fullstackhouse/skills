@@ -50,7 +50,7 @@ to the answers so far, plus:
 
 Put it in one ask (the host's asks tool, else lettered answers) and end the turn:
 
-- **Land:** to the level `deliver` recommends for this PR, naming PR, level and head. All the land
+- **Land:** to the level `deliver` recommends, the same for a whole stack, naming PR, level and head. All the land
   answers together are the owner's click for step 4.
 - **Change:** the owner says what. It comes back once, after the last part.
 - **Drop:** close it, with the later parts that need it.
@@ -66,7 +66,7 @@ reads.
 
 ## 4. Carry it all out, once
 
-After the last part, or on "land the rest" (which answers land for every part not shown yet):
+After the last part, or on "land the rest" (which answers land for every part not answered yet):
 
 1. **Close** dropped PRs; keep their branches so they can be reopened. Leave parked ones open.
 2. **Finish the changes** and ask about each changed part again, one at a time, leading with what
