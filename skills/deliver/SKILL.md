@@ -22,6 +22,7 @@ CI is slow and every avoidable push is a real cost — front-load everything loc
 ## Arguments
 
 - **`--pr <N> [--to <level>] [--parent <P> --parent-head <psha>]`** — deliver an existing PR, resolving its head yourself. Without `--to` (or with `--to ready`) it re-proves `ready` and refreshes the Next moves. With a higher level it needs the owner's click and runs [Deliver to a level](#deliver-to-a-level). `--parent` is for a PR that was stacked on PR `<P>` at head `<psha>`.
+- **`--pr <N> --restack-from <sha> [--onto <branch>]`** — move an unapproved PR off a parent that landed, changed, was closed or was set aside, then take it to `ready`: [Restack](#restack). `<sha>` is the parent commit the PR was built on.
 - **`--land <a>,<b>,… [--to <level>]`** — build one landing PR for these stacked PRs and deliver it: [Land a stack as one PR](#land-a-stack-as-one-pr). To `ready` it needs no click; `--to` a higher level needs the land move's click.
 - **`--pr <N> --request-review <login>`** — carry out a review move: request `<login>`'s review on PR `<N>`, then refresh the Next moves. Needs the owner's click; see [Request a review](#request-a-review).
 - **`--no-merge`** — the default: stop at `ready`. Accepted so existing callers keep working.
@@ -84,7 +85,7 @@ Worked readings: a dev deploy on push, a staging deploy on `workflow_run` of it,
 
 ## Proof
 
-deliver writes no state of its own. Every step is skipped when proof that it already covered this change still holds, and every proof is something that already exists: what this session did, review-loop's state, or GitHub. **This change** means the PR's own diff, keyed on its patch-id, so a rebase that leaves the diff alone keeps every proof. (After a [rebase-and-prove](#rebase-and-prove) onto a base that contains every PR the old head was stacked on, each with its own diff unchanged, equal values there keep the old head's proofs without this check, which would count a squash-merged parent's changes as part of the old head. When anything under it was dropped or changed instead, no proof carries over: the code it was proven on is gone.)
+deliver writes no state of its own. Every step is skipped when proof that it already covered this change still holds, and every proof is something that already exists: what this session did, review-loop's state, or GitHub. **This change** means the PR's own diff, keyed on its patch-id, so a rebase that leaves the diff alone keeps every proof:
 
 ```bash
 "${CLAUDE_SKILL_DIR}/scripts/patch-id.sh" origin/<baseRefName> HEAD <proven-sha>   # equal second columns: same change
@@ -267,8 +268,6 @@ Resolve `<SLUG>` as Phase 0 does before step 1; any `gh api` error in this proce
    NEW=$(git diff --no-color --no-ext-diff --no-textconv --binary origin/<onto> HEAD | git patch-id --verbatim)
    ```
    Both values must be non-empty. `--verbatim` counts whitespace and needs git ≥ 2.39. On any error or an empty value, report `blocked: cannot prove the rebase` and stop. Equal values: the rebased head is approved by the proof. A mismatch (a resolved conflict, or a base that moved under the hunks): apply the [update](#update-after-approval) test, judging each file `<f>` whose `git diff <from> <sha> -- <f>` and `git diff origin/<onto> HEAD -- <f>` differ by `git patch-id --verbatim`. An update is re-proven as that paragraph says, with `origin/<onto>` as `<BASE_REF>`, before step 3; steps 3–4 then retarget and push it. Anything else is `changed since approval`.
-
-   `walkthrough` runs this procedure on a part nobody has approved yet. There the update test only decides whether the part still does what it did: post no FYI comment, since a later run reads it as an approval, and report `changed since approval` to the walkthrough, which asks the owner.
 3. [Disarm](#disarm). Then, if `baseRefName` is not `<onto>`, run `gh pr edit <N> --base <onto>`. If that fails, report `blocked: retarget failed` and stop. Retarget before pushing, so the CI the push triggers runs against the right base.
 4. Push to the named ref, never with a bare refspec: `git push --force-with-lease=refs/heads/<headRefName>:<sha> origin HEAD:refs/heads/<headRefName>`. The lease fails if anyone else pushed. If the push fails, restore the old base when it still exists and differs from `<onto>` (`gh pr edit <N> --base <old baseRefName>`). Then report `changed since approval` if the lease was rejected (`stale info` or `rejected`), otherwise `blocked: push failed: <git message>`, and stop.
 5. Use the pushed head as `<sha>` from here on, and name it in every later report.
@@ -312,7 +311,7 @@ It compares `git patch-id --verbatim` of `git diff <merge-base>..<head>` for eac
    - **`--parent` given:** read the parent with `gh pr view <P> --json state,headRefName,baseRefName,headRefOid,mergeCommit`. Stop with the named report if any check fails:
      - the parent is not `MERGED`: `blocked-on-parent-PR #<P>`. A parent closed as landed counts as merged: when a `MERGED` PR's `Lands:` line names `#<P>` at a head that contains `<psha>`, use that PR as `<P>` from here on, keeping `<psha>`;
      - its `baseRefName` is not a release target: `blocked: base is not a release target`;
-     - `<psha>` is neither the parent's `headRefOid` nor an ancestor of it: `blocked: parent head mismatch`. The train stacks one level deep and this procedure never rebases a PR that has children, only merges its base in (`walkthrough` does rebase one, and then rebases its child itself), so a later parent head is an update the parent's own delivery re-proved, and the child still rebases from `<psha>`;
+     - `<psha>` is neither the parent's `headRefOid` nor an ancestor of it: `blocked: parent head mismatch`. The train stacks one level deep and this procedure never rebases a PR that has children, only merges its base in, so a later parent head is an update the parent's own delivery re-proved, and the child still rebases from `<psha>`;
      - the child's `baseRefName` is neither the parent's `headRefName` nor the parent's `baseRefName`: `blocked: not stacked on #<P>`;
      - `git fetch origin <base>` fails, or the parent's `mergeCommit.oid` is not an ancestor of `origin/<base>`: `blocked: parent not on <base>`. Here `<base>` is the parent's `baseRefName`.
 
@@ -370,6 +369,17 @@ It compares `git patch-id --verbatim` of `git diff <merge-base>..<head>` for eac
     Next moves — PR #8: <what it does>
     Now: blocked (do-not-merge) — once the label is removed, run deliver again for new moves
     ```
+
+## Restack
+
+`--pr <N> --restack-from <sha> [--onto <branch>]`. It changes the PR's base, so run it only when the owner asked for it or started a skill that says it restacks (`walkthrough`).
+
+Set up as step 3 of [Deliver to a level](#deliver-to-a-level), with the PR's head as `<sha>` there. Run [Rebase-and-prove](#rebase-and-prove)(`<sha>`, `<onto>`), where `<onto>` defaults to the release target, with two differences:
+
+- **Nobody has approved this PR yet**, so post no FYI comment, which a later run would read as an approval. A stop is reported to the caller, with new work (a resolved conflict) kept on a local branch. A scope change the owner asked for is not a reason to stop.
+- **Decide which [proofs](#proof) survive, before its step 3 pushes.** Every PR under this one landed, or is still in `<onto>`, with its own patch-id unchanged: equal values keep the old proofs, in place of the patch-id check there, which counts a squash-merged parent's changes. Anything under it was dropped, set aside or changed: none survive, even with an equal diff, because the code it was proven on is gone. Run Phases 2, 2b and 3 with `origin/<onto>` as `<BASE_REF>` first. A failure from missing parent code is a stop unless the fix is small.
+
+Then go on as `--pr <N>` does, to `ready` and its Next moves.
 
 ## Phases
 
@@ -535,7 +545,7 @@ Everything in that section is published text and passes the Phase 2b gate first:
 
 Save the PR number to `.context/deliver/pr-number`.
 
-**An existing PR's base is not yours to change.** If its `baseRefName` differs from `<BASE_REF>` — a stack re-run after the parent landed and the forge retargeted the child, or a `--base` that disagrees with what is on record — report the mismatch and continue against the base the PR already has. Retargeting silently changes what every approval and every review comment on that PR applied to; only a human may decide that. (Deliver to a level's rebase-and-prove, which `walkthrough` also runs between parts, and the retarget [after a landing merge](#after-a-landing-merge) are the exceptions: the owner's approval covers them.)
+**An existing PR's base is not yours to change.** If its `baseRefName` differs from `<BASE_REF>` — a stack re-run after the parent landed and the forge retargeted the child, or a `--base` that disagrees with what is on record — report the mismatch and continue against the base the PR already has. Retargeting silently changes what every approval and every review comment on that PR applied to; only a human may decide that. (Deliver to a level's rebase-and-prove, a [restack](#restack) and the retarget [after a landing merge](#after-a-landing-merge) are the exceptions: the owner's approval covers them.)
 
 ### 5b. Tracker — the work is now up for review
 
@@ -652,7 +662,7 @@ This phase never merges. It decides whether the PR is `ready` and hands the deci
 
   The short-circuit is load-bearing, not an optimisation: `--head` matches on branch *name* and includes cross-repository PRs, so one open fork PR whose head branch is called `main` would otherwise mark **every** PR in the repo as stacked.
 
-  A hit means the base is itself an open PR waiting to land. Merging into it folds this work into that PR, enlarging a diff someone is mid-review on, and ships nothing. Never retarget the base yourself. (Deliver to a level's rebase-and-prove, which `walkthrough` also runs between parts, and the retarget [after a landing merge](#after-a-landing-merge) are the exceptions: the owner's approval covers them.) On a `--base` run this hit is the designed outcome, not an accident: a stack merges bottom-up. Report it as `blocked-on-parent-PR` with the parent's number — a healthy stack waiting its turn, not a failure — and still list the moves: the [land move](#land-a-stack-as-one-pr) first, then Deliver moves that carry `--parent`, whose click waits for the parent to land. AND
+  A hit means the base is itself an open PR waiting to land. Merging into it folds this work into that PR, enlarging a diff someone is mid-review on, and ships nothing. Never retarget the base yourself. (Deliver to a level's rebase-and-prove, a [restack](#restack) and the retarget [after a landing merge](#after-a-landing-merge) are the exceptions: the owner's approval covers them.) On a `--base` run this hit is the designed outcome, not an accident: a stack merges bottom-up. Report it as `blocked-on-parent-PR` with the parent's number — a healthy stack waiting its turn, not a failure — and still list the moves: the [land move](#land-a-stack-as-one-pr) first, then Deliver moves that carry `--parent`, whose click waits for the parent to land. AND
 - **QA evidence is on the head** when the PR carries `needs-qa` in a repo whose `qaGate` is true, or Phase 6c found the change needs QA ([Proof](#proof)). Without it, report what Phase 6c named: `blocked: needs QA evidence — <blocker>`, or `blocked: QA failed — <what is left>`. AND
 - All CI checks on the PR are green (`gh pr checks <N>` — wait for them as **Waiting on CI** says, and resolve any `[FAIL]` against the head commit's check-runs per Phase 6 before calling it red), AND
 - **The remote carries what you reviewed and fixed:**
