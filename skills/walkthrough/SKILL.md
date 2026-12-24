@@ -28,13 +28,14 @@ Read all of it and draft every briefing before showing the first.
 
 Keep the parts, the version of each one shown, and the answers in an uncommitted run file
 (`.context/walkthrough/`, where the repo has `.context/`), and reread it when resuming.
+In a new session, list the recorded answers and get one confirmation before carrying them out.
 
 ## 2. Show the whole, once
 
 What all the parts do together for a person, one before/after diagram, and the numbered list, one
-line each: its version, what accepting it sets off, and your recommendation when it isn't accept.
-Say when that happens, and that the owner can say "accept the rest" at any point: it covers what
-this list names. Part 1 follows in the same turn.
+line each: its version, what accepting it sets off and when, and your recommendation when it isn't
+accept. Say that the owner can say "accept the rest" at any point: it covers what this list names.
+Part 1 follows in the same turn.
 
 ## 3. One part, one open ask
 
@@ -63,17 +64,19 @@ owner is looking at; so can an accepted part they want shipped right away.
 
 ## 4. Carry it all out, once
 
-After the last part, or on "accept the rest" (which accepts every part not answered yet):
+After the last part, or on "accept the rest" (which accepts every part not answered yet). Each kind
+of work goes through the skill or process that owns it; for PRs, repairs included, that is
+`deliver` (`--restack-from`, then `--land` or `--pr`).
 
 1. **Drop** what was dropped, in a way that can be undone.
 2. **Finish the changes, and repair the accepted parts** that stood on something dropped, parked or
-   changed.
-3. **Ask again, once,** about each part that changed in substance or no longer holds, one at a
-   time, leading with what changed. Leave parked parts as they are.
-4. **Put in what was accepted**, together where the project allows it, through the skill or process
-   that owns that kind of work. For PRs that is `deliver`, which restacks and lands them; for a
-   plan or spec, the document itself, then `kickoff` or `overnight` for
-   the accepted parts only, if accepting meant building.
+   changed. Leave parked parts as they are.
+3. **Ask again** about each part the owner asked to change, and each accepted part that changed in
+   substance or no longer holds: one at a time, leading with what changed. Run 1–3 again for any
+   answer that isn't accept.
+4. **Put in what was accepted**, together where the project allows it. For a plan or spec that is
+   the document itself, then `kickoff` or `overnight` for the accepted parts only, if accepting
+   meant building.
 
 Close with one table: part, answer, reason, where it is now, and what reopens each parked part. A
 reason the next reader needs ("dropped, because nobody uses X") goes through `document`.
