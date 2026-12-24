@@ -1,6 +1,6 @@
 ---
 name: walkthrough
-description: Go through a body of work with its owner one part at a time — a stack of PRs, a spec's sections, mockups, a migration plan, a batch of findings or drafts, whatever divides into parts — agreeing the shared approach first, then one short briefing per part (what changes, why, what stays the same, one recommendation) and one open ask (accept, change, drop, park), moving straight to the next part on each answer and carrying all the answers out together at the end. Use when the owner says "let's go slowly", "one by one", "walk me through it", "I want to go over each part before it goes in", or when there is more work on the table than they can judge in one sitting, such as after an `overnight` run. Not for open questions with no work behind them (`decide`), or for explaining one thing (`explain`).
+description: Go through a body of work with its owner one part at a time — a stack of PRs, a spec's sections, mockups, a migration plan, a batch of findings or drafts, whatever divides into parts — agreeing the shared approach first, then one short briefing per part (what changes, why, what stays the same, one recommendation) and one open ask (accept, change, drop, park), moving straight to the next part unless an answer changes the design, and carrying all the answers out together at the end. Use when the owner says "let's go slowly", "one by one", "walk me through it", "I want to go over each part before it goes in", or when there is more work on the table than they can judge in one sitting, such as after an `overnight` run. Not for open questions with no work behind them (`decide`), or for explaining one thing (`explain`).
 ---
 
 # walkthrough
@@ -49,7 +49,7 @@ every part ("one reusable piece, no code per module") is cheap now and expensive
 whole in this ask's body too, since the owner may read only the ask. The answer approves the approach
 and no part, unless it is "accept the rest". Part 1 follows once the briefings reflect the answer.
 Skip this ask when the owner has already approved the approach, or the parts share none (a batch
-of unrelated findings); part 1 then follows in the same turn.
+of unrelated findings); part 1 then follows in the same turn, with the whole in its ask's body.
 
 ## 3. One part, one open ask
 
@@ -59,7 +59,8 @@ Add a line below only when it could change the answer. A big, risky or hard-to-u
 `explain`'s Short and all of them:
 
 - **Decided without you:** assumptions made in this part.
-- **If you drop or park it:** which later parts go with it. Never leave this out when there are any.
+- **If you drop or park it:** which later parts need the part itself and go with it. Never leave
+  this out when there are any.
 - **See it yourself:** the link and the steps, when there is something to open.
 
 **Recommendation**, always, in place of `explain`'s: accept, change, drop or park. "Nobody needs this
@@ -74,7 +75,8 @@ answer by its outcome when the bare word misleads: dropping "remove the tab" is 
 - **Change:** the owner says what. It comes back once, after the last part.
 - **Drop:** this part doesn't happen, nor do later parts that need the part itself, not just its
   plumbing; anything made only for them is discarded.
-- **Park:** leave it as it is, with the later parts that need it. Name what would reopen it.
+- **Park:** leave it as it is, with the later parts that need the part itself, not just its plumbing.
+  Name what would reopen it.
 
 On an answer, record it and show the next part in the same turn. A question is not an answer:
 reply, put the reply in the ask, and leave it open. When an answer changes what a later part is for
@@ -89,13 +91,15 @@ and whether accepting means build, or build and merge. Every other part gets its
 included. Ask about the approach again only when you had to choose something the owner didn't say;
 otherwise the next part follows in the same turn.
 
-**When the owner loses patience**, stop going part by part. "Just do the rest" is "accept the rest". On
-a complaint alone ("why are you asking me this?"), put what is left into one short ask: the list
+**When the owner loses patience**, stop going part by part. "Just do the rest" is "accept the rest",
+but if you recommended anything other than accept for a part left, ask about that one first. On a
+complaint alone ("why are you asking me this?"), put what is left into one short ask: the list
 from step 2, with your recommendations.
 
 ## 4. Carry it all out, once
 
-After the last part, or on "accept the rest" (which accepts every part of the last list not answered yet). Each kind
+After the last part, or on "accept the rest" (which accepts every part of the last list not
+answered yet; plumbing that moved since that list is named and confirmed before it goes in). Each kind
 of work goes through the skill or process that owns it; for PRs, repairs included, that is
 `deliver` (`--restack-from`, then `--land` or `--pr`).
 
@@ -114,5 +118,5 @@ reason the next reader needs ("dropped, because nobody uses X") goes through `do
 
 **Unattended:** write the whole and every briefing to one file. Ask nothing, carry out nothing.
 
-**Hard rule:** nothing goes in, goes away or changes without the owner's answer on that part, or on
-one it needs. If a part changed in substance after they accepted it, ask again.
+**Hard rule:** nothing goes in unless the owner accepted that part, in its own ask or with "accept the
+rest". Nothing goes away or changes without their answer on that part, or on one it needs. If a part changed in substance after they accepted it, ask again.
