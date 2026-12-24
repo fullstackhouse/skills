@@ -15,52 +15,77 @@ next part follows each answer at once, and anything slow happens in the backgrou
 
 ## 1. Prepare everything up front
 
-A **part** is the smallest piece the owner can accept or drop on its own. Use the division the
-work already has (PRs, sections, screens, steps, items); split or merge only where a piece can't
-be judged alone. It may be planned, drafted or built: say which.
+A **part** is the smallest piece the owner would notice and could accept or drop on its own. The
+division the work already has (PRs, sections, steps) is the builder's: start from it, then regroup.
+Plumbing is never a part. Put it in the first part that needs it, and settle its details yourself:
+"changing a day is one safe save" belongs to the new calendar, not to a question of its own. If that
+part is dropped, the plumbing moves to the next one that needs it. A part may be planned, drafted
+or built: say which.
 
 Read all of it and draft every briefing before showing the first.
 
 - Note which later parts really **need** each part. Coming after it is not needing it.
 - A part goes after the ones it needs. Otherwise start with the one most likely to be dropped or
   changed, since that answer can save the owner the rest.
+- What the owner has already signed off is not asked again: name it in one line, with where they did.
+  Signing off a design doesn't approve building or merging it.
 - Withdraw your own open asks about these parts, so each has one place to be answered.
 
 Keep the parts, the version of each one shown, and the answers in an uncommitted run file
-(`.context/walkthrough/`, where the repo has `.context/`), and reread it when resuming.
-In a new session, list the recorded answers and get one confirmation before carrying them out.
+(`.context/walkthrough/` where the repo ignores `.context/`, else
+`~/.cache/walkthrough/<repo>-<branch>/`), and reread it when resuming. In a new session, list the recorded answers and get one confirmation before carrying them out.
 
-## 2. Show the whole, once
+## 2. Show the whole, and agree the approach
 
 What all the parts do together for a person, one before/after diagram, and the numbered list, one
 line each: its version, what accepting it sets off and when, and your recommendation when it isn't
 accept. Say that the owner can say "accept the rest" at any point: it covers what this list names.
-Part 1 follows in the same turn.
+
+Then one ask about the approach the parts share, before any part: that approach in a line or two,
+what it leaves alone, your pick, and "what matters most to you here?" A requirement that cuts across
+every part ("one reusable piece, no code per module") is cheap now and expensive at part 4. Put the
+whole in this ask's body too, since the owner may read only the ask. Part 1 follows the answer.
+Skip this ask when the owner has already approved the approach, or the parts share none (a batch
+of unrelated findings); part 1 then follows in the same turn.
 
 ## 3. One part, one open ask
 
-The briefing is `explain`'s Short, titled "Part <n> of <total>", adjusted to the answers so far,
-plus:
+Title it "Part <n> of <total>" and adjust it to the answers so far. By default the briefing is a few
+lines: what changes for whom and why it's needed, **what stays the same**, and the recommendation.
+Add a line below only when it could change the answer. A big, risky or hard-to-undo part gets
+`explain`'s Short and all of them:
 
 - **Decided without you:** assumptions made in this part.
 - **If you drop it:** which later parts go too.
 - **See it yourself:** the link and the steps, when there is something to open.
-- **Recommendation**, in place of `explain`'s: accept, change, drop or park. "Nobody needs this
-  yet" is a reason to drop; the effort already spent is not a reason to accept. A walkthrough where
-  every part comes back "accept" by habit is a slower approve-all button.
 
-Put it in one ask (the host's asks tool, else lettered answers) and end the turn:
+**Recommendation**, always, in place of `explain`'s: accept, change, drop or park. "Nobody needs this
+yet" is a reason to drop; the effort already spent is not a reason to accept. A walkthrough where
+every part comes back "accept" by habit is a slower approve-all button.
+
+Put it in one ask (the host's asks tool, else lettered answers) and end the turn. Label each
+answer by its outcome when the bare word misleads: dropping "remove the tab" is "Keep the tab".
 
 - **Accept:** name exactly what it sets off (merged to production, published, sent, built next)
-  and for which version. This answer is the owner's approval for that, and for nothing more.
+  and for which version, plumbing included: every PR the part covers. This answer is the owner's approval for that, and for nothing more.
 - **Change:** the owner says what. It comes back once, after the last part.
-- **Drop:** discard it, with the later parts that need it.
+- **Drop:** this part doesn't happen, nor do the later parts that need it; anything already made for
+  them is discarded.
 - **Park:** leave it as it is, with the later parts that need it. Name what would reopen it.
 
 On an answer, record it and show the next part in the same turn. A question is not an answer:
-reply, and leave the ask open. When an answer changes what a later part is for, say so in that
-part's briefing. A requested change can start in the background if it doesn't touch what the
-owner is looking at; so can an accepted part they want shipped right away.
+reply, put the reply in the ask, and leave it open. When an answer changes what a later part is for
+or needs, say so in that part's briefing. A requested change can start in the background if it
+doesn't touch what the owner is looking at; so can an accepted part they want shipped right away.
+
+**When an answer changes the design**, not just its own part (a requirement that cuts across parts, or
+a different approach), stop: don't patch the remaining parts. Withdraw the open ask, pause work it
+overtakes, rewrite the proposal in the run file, and go back to step 2: the approach ask shows the new
+one. Answers that still hold stay answered, and the list says which; ask only about parts that are
+new or changed.
+
+**When the owner loses patience** ("why are you asking me this?"), put what is left into one short ask,
+naming for each part what accepting it sets off.
 
 ## 4. Carry it all out, once
 
