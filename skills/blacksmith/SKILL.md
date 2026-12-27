@@ -205,9 +205,10 @@ PR body, in the [house format](../pr-polish/references/pr-description.md), carry
 
 1. **🔧 What moved and what stayed** — the decision table, reasons included.
 2. **🧭 What the first run will look like** — the first image build lands on a cold disk and shows only the hardware gain; the second is the number to plan around. A rebuild of an unchanged commit is a no-op that hits every layer, so never quote it as the build time.
-3. **✅ Baseline** — `ci-timing.sh` and `step-timing.sh` output in fenced blocks, the `measure.sh --summary` table if you measured, plus *how to judge*: re-run the same commands a week after merge; compare per job and step against its own baseline, on n ≥ 5, never on one run. Two in-house samples of the same job spanned 27%.
-4. **⚠️ Side effects** — registry `:buildcache` / `:cache` tags are now neither written nor read and can be reaped; deploy-path builds no longer refresh them. A split job creates its deployment record only after a successful build.
-5. **⚠️ Needs a human** — the "ask" items and their answers; any dormant workflow left alone and why; non-compute build costs `build-steps.sh` named.
+3. **🛠 How it's built** — the workflow files and jobs changed, how the image layers and cache now flow from build to push, and which deploy paths stay as they were.
+4. **✅ Baseline** — `ci-timing.sh` and `step-timing.sh` output in fenced blocks, the `measure.sh --summary` table if you measured, plus *how to judge*: re-run the same commands a week after merge; compare per job and step against its own baseline, on n ≥ 5, never on one run. Two in-house samples of the same job spanned 27%.
+5. **⚠️ Side effects** — registry `:buildcache` / `:cache` tags are now neither written nor read and can be reaped; deploy-path builds no longer refresh them. A split job creates its deployment record only after a successful build.
+6. **⚠️ Needs a human** — the "ask" items and their answers; any dormant workflow left alone and why; non-compute build costs `build-steps.sh` named.
 
 After merge, three signals, in order: `blacksmith-*` jobs leave `QUEUED` within a minute (the app works); the service-container test job passes (the environment is drop-in); on the image build's *second* run, `build-steps.sh` shows the install steps `CACHED` (the disk works — "faster than the first run" is too weak a test: it passes on hardware alone while a Dockerfile still misses every layer). If jobs sit in `QUEUED`, the app isn't installed — cancel them rather than let them time out.
 
