@@ -1,6 +1,6 @@
 ---
 name: explain
-description: Explain anything so the user understands it in one read and can decide — a change (working tree, branch, PR, commit), a decision ask ("A30", or an ask's title/body pasted or seeded in the prompt), a spec, a bug, a term ("wdym by X"), a system ("how does search work, before/after"), or "what have we done in this workspace". Always leads with a short plain-words answer (who it touches, a person, one analogy, one diagram, the options as consequences, one recommendation); the full detail only on request or in a file. Use for "explain", "wdym", "what does X mean", "simply put", "eli5", "tldr", "illustrate", "why do we need this", "should I merge this". Read-only on the code.
+description: Explain anything so the user understands it in one read and can decide — a change (working tree, branch, PR, commit), a decision ask ("A30", or an ask's title/body pasted or seeded in the prompt), a spec, a bug, a term ("wdym by X"), a system ("how does search work, before/after"), or "what have we done in this workspace". Always leads with a short plain-words answer (who it touches, a person, one analogy, one diagram, the options as consequences, one recommendation), and for a code change adds how it's built (files, data flow, technical impact); the full detail only on request or in a file. Use for "explain", "wdym", "what does X mean", "simply put", "eli5", "tldr", "illustrate", "why do we need this", "should I merge this". Read-only on the code.
 ---
 
 # explain
@@ -11,7 +11,7 @@ second "explain again" means this skill failed.
 What worked for this reader: a one-line "simply put"; a named person in a concrete scenario;
 one everyday analogy kept all the way through; a before/after picture; options written as
 "if you pick X, then…"; one stated recommendation; how others solve it; ~1–2k characters.
-What failed: file paths, code identifiers and internal jargon up front; no "why do we need
+What failed: file paths, code identifiers and internal jargon up front; a code change explained without ever saying how it's built; no "why do we need
 this"; no picture of the whole; 4–6k-character walls without a diagram; options that took for
 granted the feature behind them is worth keeping.
 
@@ -63,7 +63,7 @@ Don't stop to ask.
 ## 3. Short — always, first
 
 ≤ ~250 words (~350 for a decision) plus one diagram, in the language the user wrote in. **No file paths, code
-identifiers or internal jargon** — name things by what they do for a person. Define an
+identifiers or internal jargon**, except in item 7 — name things by what they do for a person. Define an
 unavoidable term once, in passing. More risks or facts than fit → keep the ones a person
 would notice; the rest go to Detail.
 
@@ -95,7 +95,13 @@ would notice; the rest go to Detail.
      revert**, confidence, what would make you revisit.
    - **Term, system, bug, history** — the answer, where it shows up here (or how others use
      it), one "watch out".
-7. One closing line offering Detail — only when there is more worth reading.
+7. **How it's built** — for a PR, branch, commit or diff that changes code, and for a decision between technical
+   approaches (then: what each option would change). Set apart under its own bold label, after
+   everything above, and outside the word budget: ~60–200 words. This is the one part that uses real names. The main files and what changed in
+   each; how data flows through them, in order, with function, route and table names; the technical impact
+   (migrations, API, shared code, locks, performance), naming what doesn't change in one go. Read it from the diff.
+   Skip it for *tldr* and *eli5*.
+8. One closing line offering Detail — only when there is more worth reading.
 
 **Depth knobs** from the user's words: *tldr* → items 1 and the recommendation, 2–4 lines;
 *eli5* → analogy-led, zero identifiers; *illustrate* / *show me* → diagram or mockup first;
@@ -135,7 +141,8 @@ may go in a small self-contained `.html` beside it.
 
 After the Short, offer **a rewritten ask body** — the Short as paste-ready markdown, with any
 corrections applied: the question as the title, options lettered with the status quo last,
-the recommendation marked, and the Short's diagram reused rather than redrawn. Every option
+the recommendation marked, and the Short's diagram reused rather than redrawn. *How it's built* goes last, cut to 40–120 words, files as
+repo-relative paths; leave out the line offering Detail. Every option
 gets a letter, including those not on the old buttons — the asker adds buttons to match. It doesn't count
 toward the Short's word budget. It is chat output: don't edit an ask you didn't create.
 Anything else you need from the human (approval to send the rewrite, a follow-up) goes
@@ -143,7 +150,7 @@ through the host's asks tool when it has one (`ask_create`), not only the chat.
 
 ## Hard rules
 
-1. **Short first, every time.** Nothing in it needs a code editor to understand.
+1. **Short first, every time.** Nothing in it needs a code editor to understand, except *How it's built*, which comes last.
 2. **Read-only on the code.** Fixing what the explanation surfaces is a separate request.
 3. **Checked, attributed or `(unverified)`.** Invented names are fine; invented behaviour and
    numbers are not. Errors in the target are called out, not quietly fixed.

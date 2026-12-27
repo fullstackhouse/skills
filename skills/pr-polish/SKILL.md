@@ -1,6 +1,6 @@
 ---
 name: pr-polish
-description: Rewrite a PR's title and description so they are accurate to the branch as it stands and read top-down, general to specific — the problem, the fix and the impact first, then technical details and testing. Use when a PR's story has drifted from its diff (rebases, review fixes, scope changes, merged dependencies) or when the body buries the point in technical detail. Args: a PR number/URL, or nothing to use the current branch's PR.
+description: Rewrite a PR's title and description so they are accurate to the branch as it stands and read top-down, general to specific — the problem, the fix and the impact first, then how it's built, details and testing. Use when a PR's story has drifted from its diff (rebases, review fixes, scope changes, merged dependencies), when the body buries the point in technical detail, or when it never says how the change is built. Args: a PR number/URL, or nothing to use the current branch's PR.
 ---
 
 # pr-polish
@@ -35,7 +35,7 @@ The body must describe the PR **as it is now**, not as it was when opened:
 
 **Title**: Conventional Commits style, plain-language *outcome* (what a user/operator gets, not which function changed), task ID per repo convention.
 
-**Body**: open with a **context line** when there is one: task reference (`Closes`/`Part of` per repo convention), stacking and dependency notes. Then follow [`references/pr-description.md`](./references/pr-description.md): a short paragraph with no headings for a small PR; otherwise 🎯 → 🔧 → 📦 → 🧭 → 🧩 → 🔍 → ✅ → ⚠️ (plus any section the repo's copy adds), dropping empty sections, with heading words that state this PR's actual problem, fix or impact. `### 🎯 The problem` is not acceptable. 📦 How it's used walks a named, fictional person through the change step by step, each step pointing at the diff; it is required whenever the PR changes what a person does or how a caller calls the code (`n/a: internal` otherwise).
+**Body**: open with a **context line** when there is one: task reference (`Closes`/`Part of` per repo convention), stacking and dependency notes. Then follow [`references/pr-description.md`](./references/pr-description.md): a short paragraph with no headings, for a small PR, plus a `**How it's built:**` line when it changes code, config or infrastructure; otherwise 🎯 → 🔧 → 📦 → 🧭 → 🛠 → 🧩 → 🔍 → ✅ → ⚠️ (plus any section the repo's copy adds), dropping empty sections, with heading words that state this PR's actual problem, fix or impact. `### 🎯 The problem` is not acceptable. 📦 How it's used walks a named, fictional person through the change step by step, each step pointing at the diff; it is required whenever the PR changes what a person does or how a caller calls the code (`n/a: internal` otherwise). 🛠 How it's built gives the main files, the data flow and the technical impact with real names, read from the diff; it is required in every PR that changes code, config or infrastructure, so add it when the old body lacks it.
 
 Where this skill's content lands:
 
