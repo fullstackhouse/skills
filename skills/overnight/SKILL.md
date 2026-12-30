@@ -22,7 +22,7 @@ Repo-agnostic, like the rest of the collection. From the consuming repo's `AGENT
 
 ## Arguments
 
-- **A list of items** in any of these shapes, mixed freely: spec paths, a specs directory to scan, tracker ticket IDs/URLs, a plan brief, or plain prose bullets.
+- **A list of items** in any of these shapes, mixed freely: spec paths, a specs directory to scan, tracker ticket IDs/URLs, a brainstorm brief, or plain prose bullets.
 - **`--track <goal>`** — a goal whose questions don't exist yet, because they only appear while doing the work. Runs [Track mode](#track-mode) instead of the phases below.
 - **Empty** — ask what the list is. Never assemble a backlog by guessing what the repo needs.
 

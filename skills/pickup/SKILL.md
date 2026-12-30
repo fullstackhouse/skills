@@ -7,7 +7,7 @@ description: Take one tracker ticket from "someone wrote this down" to a ready-f
 
 You are running the **pickup** skill. Goal: one ticket in, one **ready-for-review PR** out — or an honest *don't* — with the ticket's premise **re-verified against reality** before a plan exists, and the plan **approved by a human** before a line of code exists.
 
-The collection already has the other parts. `ticket-refresh` makes a ticket's body true; `kickoff` turns a decided input into a PR; `overnight` gates a whole list behind one plan round. What none of them does is start from a ticket and *doubt it*: `kickoff` "treats its claims as claims" and gets on with it, and `overnight` classifies on open questions, never on whether the premise still holds. This skill owns exactly that front — verify, decide, plan, gate — and delegates everything after the go.
+The collection already has both halves. `ticket-refresh` makes a ticket's body true; `brainstorm` asks whether a thing is worth building; `kickoff` turns a decided input into a PR; `overnight` gates a whole list behind one plan round. What none of them does is start from a ticket and *doubt it*: `kickoff` "treats its claims as claims" and gets on with it, and `overnight` classifies on open questions, never on whether the premise still holds. This skill owns exactly that front — verify, decide, plan, gate — and delegates everything after the go.
 
 **A ticket is a claim, not an order.** It was written from what someone knew on a given day, often from reading code rather than running it. The most expensive ticket is the one whose premise the world has since overtaken: the bug the upstream fixed, the reaper whose gap another component now closes, the refactor of a module about to be deleted. Doing that work well is still doing the wrong work.
 
@@ -16,7 +16,7 @@ The collection already has the other parts. `ticket-refresh` makes a ticket's bo
 Repo-agnostic. From the consuming repo's `AGENTS.md` / `CLAUDE.md` (the `## Skill profile` section is the curated source):
 
 - **Tracker** — where the ticket lives and how to reach it (Notion MCP, Linear MCP, `gh issue`); its status vocabulary. This skill reads the ticket, lets `ticket-refresh` correct its body, and writes the Phase 4 decisions back. It never moves Status — `deliver` does that with the PR, and a human does otherwise.
-- **Briefs** — a working file, never committed: `.context/briefs/` when `.context/` exists, else ask for a gitignored location. Its durable copies are the ticket (Phase 4 writes every decision back) and the spec or PR body `kickoff` writes from it. `kickoff` reads it natively.
+- **Briefs** — a working file, never committed: `.context/briefs/` when `.context/` exists, else ask for a gitignored location. Its durable copies are the ticket (Phase 4 writes every decision back) and the spec or PR body `kickoff` writes from it. Same convention as `brainstorm`, so `kickoff` reads it natively.
 - **Check commands, reviewer, baseBranch** — `deliver`'s; not re-derived here.
 - **Throwaway instance** (the `om-test-drive` knob) — how to boot the app disposably. Phase 2 uses it when a claim can only be measured against a running system.
 
@@ -43,7 +43,7 @@ Read-only on the repo. Answer three questions with evidence, not inference:
 
 Use the throwaway instance when the claim is about runtime behaviour. Fan out fresh-context subagents for independent measurements (in Claude Code: `model: "sonnet"`); keep the conclusion yourself.
 
-Then a **challenger gate**: a subagent that never saw your reasoning gets the three sentences from Phase 1, your evidence, and your tentative verdict, and is told to attack — is the problem real, is the cause the cause, was do-nothing seriously weighed, what is the riskiest thing still untested. Its CRITICAL findings become Phase 4 questions; WARNINGs may be resolved inline when the evidence already exists.
+Then a **challenger gate**, as `brainstorm` does it: a subagent that never saw your reasoning gets the three sentences from Phase 1, your evidence, and your tentative verdict, and is told to attack — is the problem real, is the cause the cause, was do-nothing seriously weighed, what is the riskiest thing still untested. Its CRITICAL findings become Phase 4 questions; WARNINGs may be resolved inline when the evidence already exists.
 
 **Verdict**, exactly one:
 
@@ -54,7 +54,7 @@ Then a **challenger gate**: a subagent that never saw your reasoning gets the th
 
 ### 3. Write the plan brief
 
-One file, `<briefs dir>/{YYYY-MM-DD}-{kebab-slug}.md`, in this format, which `kickoff` reads as is:
+One file, `<briefs dir>/{YYYY-MM-DD}-{kebab-slug}.md`, in the `brainstorm` brief format so `kickoff` can consume it unchanged, extended with the sections this skill adds:
 
 ```markdown
 # {one-line goal, re-trued to the verdict}
