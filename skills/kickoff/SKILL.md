@@ -1,6 +1,6 @@
 ---
 name: kickoff
-description: Take an idea, a plan brief, or a ticket and drive it autonomously to a ready-for-review PR — decide the plan depth yourself (spec first, or straight to code), implement with tests, then run deliver, which handles local checks, the local review-and-fix loop, the PR, and CI, stops at ready, and ends with a Next moves block (one move per level the repo deploys to). Use when asked to "kick off X", "start work on X", or turn an idea into a PR that's ready for review. Never merges.
+description: Take an idea the user has decided to build, a plan brief, or a ticket and drive it autonomously to a ready-for-review PR — decide the plan depth yourself (spec first, or straight to code), implement with tests, then run deliver, which handles local checks, the local review-and-fix loop, the PR, and CI, stops at ready, and ends with a Next moves block (one move per level the repo deploys to). Use when asked to "kick off X", "start work on X", or turn an idea into a PR that's ready for review. Not for an open question ("should we build this?", "I have an idea", "is this worth doing?"): talk that through first, with building nothing as an option, and start only once the user says to build it. Never merges.
 ---
 
 # kickoff
