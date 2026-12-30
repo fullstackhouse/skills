@@ -1,6 +1,6 @@
 ---
 name: kickoff
-description: Take an idea, a brainstorm brief, or a ticket and drive it autonomously to a ready-for-review PR — decide the plan depth yourself (spec first, or straight to code), implement with tests, then run deliver, which handles local checks, the local review-and-fix loop, the PR, and CI, stops at ready, and ends with a Next moves block (one move per level the repo deploys to). Use when asked to "kick off X", "start work on X", or turn an idea into a PR that's ready for review. Never merges.
+description: Take an idea, a plan brief, or a ticket and drive it autonomously to a ready-for-review PR — decide the plan depth yourself (spec first, or straight to code), implement with tests, then run deliver, which handles local checks, the local review-and-fix loop, the PR, and CI, stops at ready, and ends with a Next moves block (one move per level the repo deploys to). Use when asked to "kick off X", "start work on X", or turn an idea into a PR that's ready for review. Never merges.
 ---
 
 # kickoff
@@ -21,7 +21,7 @@ This skill is repo-agnostic. Gather from the consuming repo's `AGENTS.md` / `CLA
 
 One of:
 
-- **A brainstorm or pickup brief path** — the richest input: its Resolved unknowns and Non-goals are decisions already made; don't re-litigate them. The brief is an uncommitted working file: never `git add` it or link its path from the PR — carry what the reviewer needs (decisions, assumptions, non-goals) into the spec or PR body.
+- **A plan brief path** (from `pickup`) — the richest input: its Resolved unknowns and Non-goals are decisions already made; don't re-litigate them. The brief is an uncommitted working file: never `git add` it or link its path from the PR — carry what the reviewer needs (decisions, assumptions, non-goals) into the spec or PR body.
 - **A tracker ticket URL/ID** — read it; treat its body as the goal and its claims as claims.
 - **A free-text idea** — restate the goal in one sentence before proceeding.
 - **Empty** — ask what to kick off. Do not guess.

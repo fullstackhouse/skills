@@ -58,7 +58,7 @@ in the language their docs use, and carries no detail belonging to anyone else.
   the world decided it. Here an artifact arrives and the first question is whether there is
   a decision at all. **When the verdict turns on "is this technically the right choice",
   hand that survey to `prior-art`** rather than half-doing it inside this note.
-- **`brainstorm`** — an idea of ours. Radar's input always comes from outside.
+- **An idea of ours** — talk it through without a skill. Radar's input always comes from outside.
 
 One artifact per run. A newsletter with five links is five runs, and usually four of them
 die at step 3 without a note.
@@ -147,7 +147,7 @@ ticket. Finding the existing decision is worth more than re-deriving it.
 | **Already covered** | This is done, or was decided against | note links to the spec/doc/PR holding the decision |
 | **Watch** | It could matter, but a fact nobody has decides it | note + a named trigger; a `/loop` or schedule only if the user asks |
 | **Change in place** | A doc, a rule or an agent instruction should change, and it's small | do it in the same commit as the note |
-| **Build or adopt** | Real work, spec- or ticket-shaped | brief → `brainstorm`, `kickoff`, or a spec in the configured specs location |
+| **Build or adopt** | Real work, spec- or ticket-shaped | brief → `kickoff`, or a spec in the configured specs location |
 | **Publish** | There is a take here backed by something only this context can show | brief → wherever this context publishes; its voice/style doc is canon |
 
 **The default is `Nothing`.** Defend any other verdict against it.
@@ -213,12 +213,12 @@ when it exists), uncommitted.
 
 ## 7. Route
 
-End with the machine-parseable lines, same convention as `brainstorm`:
+End with the machine-parseable lines:
 
 ```
 Verdict: <one of the six>
 Note: <path>
-Next: none | /kickoff "<goal> — note: <path>" | /brainstorm "<question>" | /prior-art "<decision>"
+Next: none | /kickoff "<goal> — note: <path>" | /prior-art "<decision>"
 ```
 
 Only invoke the next skill if the user says to. Two traps on the ramps:
